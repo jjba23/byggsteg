@@ -6,8 +6,8 @@
 #+options: toc:nil num:nil html-style:nil
 #+HTML_HEAD: <link rel="stylesheet" type="text/css" href="https://jointhefreeworld.org/static/css/jointhefreeworld.css" />
 
-[[https://jointhefreeworld.org/ggg/dist/byggsteg.svg]] [[https://jointhefreeworld.org/ggg/dist/scheme-guile.svg]] [[https://jointhefreeworld.org/ggg/dist/gnu-guix.svg]] [[https://jointhefreeworld.org/ggg/dist/hygguile.svg]]
-[[https://jointhefreeworld.org/ggg/dist/license-mit.svg]] [[https://jointhefreeworld.org/ggg/dist/license-fdl13+.svg]] [[https://jointhefreeworld.org/ggg/dist/maak.svg]] [[https://jointhefreeworld.org/ggg/dist/gnu-artanis.svg]] [[https://jointhefreeworld.org/ggg/dist/i18n-gnu-gettext.svg]] [[https://jointhefreeworld.org/ggg/dist/jointhefreeworld-org.svg]]
+[[./badges/byggsteg.svg]] [[./badges/scheme-guile.svg]] [[./badges/gnu-guix.svg]] [[./badges/hygguile.svg]] [[./badges/license-mit.svg]]
+[[./badges/license-fdl13+.svg]] [[./badges/maak.svg]] [[./badges/gnu-artanis.svg]] [[./badges/i18n-gnu-gettext.svg]] [[./badges/jointhefreeworld-org.svg]]
 
 #+attr_html: :width 160 :alt byggsteg logo
 [[file:logo.svg]]
