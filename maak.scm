@@ -1340,30 +1340,50 @@ directory either, and a checkout is allowed to be a source tarball."
      (string-trim-both (release-git-output (list "config" "user.name")))
      (string-trim-both (release-git-output (list "config" "user.email")))))
 
+(define (release-changelog-heading text)
+  "Return the match of the first release heading in TEXT, or #f.
+
+A release heading is `** v1.2.3' -- the level this file says its releases are
+written at, and a version that may carry the `v' the file gives it.  It is
+found by walking the matches rather than by anchoring with `^', which this
+regexp engine reads as the start of the whole string rather than of a line."
+  (let ((pattern (~ "~a(v?)([0-9]+\\.[0-9]+\\.[0-9]+)"
+                    (regexp-quote (string-append changelog-level " ")))))
+    (let loop ((offset 0))
+      (let ((found (string-match pattern text offset)))
+        (cond ((not found) #f)
+              ((or (= (match:start found) 0)
+                   (char=? (string-ref text (1- (match:start found))) #\newline))
+               found)
+              (else (loop (+ 1 (match:start found)))))))))
+
 (define (release-changelog! version notes)
-  "Write the entry for VERSION into the changelog, at the top of the releases.
+  "Write the entry for VERSION into the changelog, where the releases begin.
 
 Returns the file when it changed, and #f when the repository keeps no notes or
 the entry was already there."
-  (let* ((text (release-text changelog-file))
-         (heading (~ "~a ~a" changelog-level version)))
+  (let ((text (release-text changelog-file)))
     (if (not text)
         #f
-        (if (string-contains text heading)
-            #f
-            (let* ((notes-level (~ "~a*" changelog-level))
-                   (first (string-match (string-append "^" (regexp-quote changelog-level)
-                                                       " (v?[0-9]+\\.[0-9]+\\.[0-9]+)")
-                                        text))
-                   (entry (~ "~a ~a (~a)\n\n~a Changed\n\n- ~a\n\n"
-                             changelog-level version (release-day)
-                             notes-level (release-indent notes)))
-                   (head (if first
-                             (substring text 0 (match:start first))
-                             text))
-                   (tail (if first (substring text (match:start first)) "")))
-              (release-write changelog-file (~ "~a~a~a" head entry tail))
-              changelog-file)))))
+        (let* ((heading (release-changelog-heading text))
+               (prefix (if heading (match:substring heading 1) ""))
+               (wanted (~ "~a ~a~a" changelog-level prefix version))
+               (entry (~ "~a ~a~a (~a)\n\n~a* Changed\n\n- ~a\n\n"
+                         changelog-level prefix version (release-day)
+                         changelog-level (release-indent notes))))
+          (if (string-contains text wanted)
+              #f
+              (if heading
+                  (begin
+                    (release-write changelog-file
+                                   (~ "~a~a~a"
+                                      (substring text 0 (match:start heading))
+                                      entry
+                                      (substring text (match:start heading))))
+                    changelog-file)
+                  (task-error "release: ~a has no release heading this task can find"
+                              #:args (list changelog-file)
+                              #:hint "Write one as (** v0.0.1 (2026-01-01)).")))))))
 
 (define (release-debian! version notes)
   "Write the Debian changelog entry for VERSION, signed and dated today."
