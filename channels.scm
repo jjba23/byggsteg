@@ -12,7 +12,7 @@
         (name 'guix)
         (url "https://codeberg.org/guix/guix.git")
         (branch "master")
-        (commit "5cea8de04500ba7904e02ee7b53178fb06856e13")
+        (commit "ecbebf72c5f59f96aed8d18cfdd0097d7230a1e2")
         (introduction
          (make-channel-introduction "9edb3f66fd807b096b48283debdcddccfea34bad"
           (openpgp-fingerprint
@@ -21,7 +21,7 @@
         (name 'jointhefreeworld)
         (url "https://github.com/jjba23/guix-jointhefreeworld")
         (branch "trunk")
-        (commit "ce7c3b4bda7ac5a634e8e64d56b594833cb4f1a8")
+        (commit "fa409e368aede631b84259496f4d2b1cd0c1c4c0")
         (introduction
          (make-channel-introduction
           "b0ac3f05075d7959860fc9e1db5871acddea3986"
