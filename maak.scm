@@ -492,11 +492,13 @@ copies neither, so both are put beside the page that points at them."
          "-o" "doc/api-dist/index.html"
          "./doc/api/index.texi")
    #:verbose? #t)
-  (for-each (lambda (asset)
-              (when (file-exists? (~ "doc/api/~a" asset))
-                (cp (~ "doc/api/~a" asset) "doc/api-dist"
-                    #:force? #t #:verbose? #t)))
-            '("dokgen.css" "dokgen.js"))
+  ;; `dokgen' writes the stylesheet, the script, the bundled Mermaid and the
+  ;; chapter's index beside the Texinfo, and `texi2any' copies none of them, so
+  ;; the names are read off the directory rather than listed here.
+  (for-each (lambda (name)
+              (cp (~ "doc/api/~a" name) "doc/api-dist"
+                  #:force? #t #:verbose? #t))
+            (scandir "doc/api" (lambda (name) (string-prefix? "dokgen" name))))
   (when (file-exists? "doc/api/diagrams")
     (cp "doc/api/diagrams" "doc/api-dist" #:force? #t #:verbose? #t)))
 
