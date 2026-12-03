@@ -1690,6 +1690,16 @@ in `pub/css/byggsteg.olive.min.css` before it is used, and a face that needs a n
 one asks `maak` for a sheet that has it rather than inventing a stylesheet of its
 own beside it.
 
+That sheet is generated rather than written: `maak olive-css` fetches the
+stylesheet the pinned Olive CSS release ships for byggsteg, reads every class the
+views name -- the quoted lists handed to `mk-class`, and the SXML attributes
+beside them -- and keeps only the rules those classes reach, so the file a
+deployment serves is twelve kilobytes instead of almost four megabytes.  A class
+a view names that the framework does not have is therefore a class the build
+reports: the report counts the hooks, the icons served from elsewhere and the
+classes hygguile's components bring, and a class that asks for an opacity step
+the framework does not generate is named, failing the build until it is corrected.
+
 ------------------
 
 ** On Reproducibility: Why GNU Guix?

@@ -733,10 +733,31 @@ are never removed: a deployment may be serving from one of them."
   "Update the i18n template based on strings extracted from source code."
   (i18n-extract* #:update? #t))
 
+;;; The Olive CSS release this project is set in.  The stylesheet is fetched
+;;; from that tag rather than from a branch, so the file a page reads is the one
+;;; the release shipped, and the pruner that reads this project's classes is the
+;;; same release's.
+(define olive-css-version
+  "2.3.0")
+
+(define (olive-css-stylesheet)
+  "The address of the byggsteg stylesheet Olive CSS THIS RELEASE ships."
+  (~ "https://raw.githubusercontent.com/jjba23/olive-css/v~a/resources/css/byggsteg.olive.min.css"
+     olive-css-version))
+
 (define (olive-css)
-  (curl-download
-   "https://codeberg.org/jjba23/olive-css/raw/branch/trunk/resources/css/byggsteg.olive.min.css"
-   #:output "./pub/css/byggsteg.olive.min.css"))
+  "Refresh the stylesheet the pages read, pruned to the classes they use.
+
+One step, no configuration: the release stylesheet is fetched, every class the
+views name is read out of the sources (`mk-class' arguments and SXML
+attributes), and only the rules those classes reach are written to
+`pub/css/byggsteg.olive.min.css'.  A stylesheet of almost four megabytes becomes a few
+kilobytes, and the file is checked in because it is what an instance serves."
+  (let ((full "/tmp/byggsteg.olive.full.css"))
+    (curl-download (olive-css-stylesheet) #:output full)
+    (time-machine-manifest-shell (list "guile" "-L" "./lib" "-L" "."
+                                       "resources/olive-css/prune.scm")
+                                 #:verbose? #t)))
 
 ;; The three families `pub/css/fonts.css' declares, as the CSS itself names
 ;; them.  They are libre -- SIL Open Font License 1.1, all three -- so a
