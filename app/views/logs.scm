@@ -537,8 +537,9 @@ find the place it is drawn in."
             (aria-label ,(G_ "pipeline steps"))
             (aria-busy "true")
             (class ,(mk-class '(flex flex-col gap-2 min-w-0))))
-         (div (@ (class ,(mk-class '(flex flex-row flex-wrap items-center
-                                          gap-2 text-sm muted-ink)))
+         (div (@ (class ,(mk-class (append '(flex flex-row flex-wrap items-center
+                                                  gap-2 text-sm)
+                                           muted-ink)))
                  (role "status"))
               ,@(pending-mark #:size 'sm #:label (G_ "reading the pipeline"))
               (span ,(G_ "drawing the steps as the log arrives"))))))
@@ -556,8 +557,9 @@ find the place it is drawn in."
   (list
    `(div (@ (data-log-pending "")
             (role "status")
-            (class ,(mk-class '(flex flex-row flex-wrap items-center
-                                     gap-2 p-4 text-sm muted-ink))))
+            (class ,(mk-class (append '(flex flex-row flex-wrap items-center
+                                               gap-2 p-4 text-sm)
+                                     muted-ink))))
          ,@(pending-mark #:size 'sm #:label (G_ "reading the log"))
          (span ,(G_ "the output is on its way")))))
 
@@ -1346,7 +1348,8 @@ draw that one twice."
                            (aria-label ,(G_ "job output"))
                            (aria-busy "true"))
                         (noscript
-                         (p (@ (class ,(mk-class '(p-2 text-sm muted-ink))))
+                         (p (@ (class ,(mk-class (append '(p-2 text-sm)
+                                                          muted-ink))))
                             ,(G_ "This page draws the log as it arrives. ")
                             (a (@ (href ,(format #f
                                                  "/logs/~a?full=1"
@@ -1564,8 +1567,7 @@ draw that one twice."
                                                              #:content (G_
                                                                         "next"))))
                                  '()))))
-         (logs-html `((div (@ (class ,(page-body-class #:extra '(align-center
-                                                                 whitespace-break-spaces))))
+         (logs-html `((div (@ (class ,(page-body-class #:extra '(whitespace-break-spaces))))
                            ,(terminal-heading (G_ "logs")
                                               #:tag 'h1
                                               #:size '(text-2xl))

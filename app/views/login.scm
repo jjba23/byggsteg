@@ -25,7 +25,6 @@
                                                                        flex-row
                                                                        flex-wrap
                                                                        items-center
-                                                                       align-center
                                                                        gap-4)))
                                (method POST))
                             ,(terminal-input #:label (G_ "email")
@@ -46,7 +45,6 @@
                                                                         flex-row
                                                                         flex-wrap
                                                                         items-center
-                                                                        align-center
                                                                         gap-4)))
                                 (method POST))
                              ,(terminal-input #:label (G_

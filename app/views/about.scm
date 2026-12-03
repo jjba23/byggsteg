@@ -132,17 +132,20 @@ stands."
              #:href (deployment-source-url)
              #:family '(font-mono)
              #:size '(text-sm)
-             #:color accent-ink)
+             #:color accent-ink
+             #:hover link-hover-face)
          ,(a (G_ "read the manual")
              #:href (deployment-manual-url)
              #:family '(font-mono)
              #:size '(text-sm)
-             #:color accent-ink)
+             #:color accent-ink
+             #:hover link-hover-face)
          ,(a (G_ "read the documentation")
              #:href (deployment-documentation-url)
              #:family '(font-mono)
              #:size '(text-sm)
-             #:color accent-ink))))
+             #:color accent-ink
+             #:hover link-hover-face))))
 
 ;;; ====== The opening pane ======
 

@@ -201,7 +201,7 @@
                      md:px-6)))
 
 ;;; The gutter with room to add layout classes of a page's own, e.g.
-;;; `align-center' or `whitespace-break-spaces'; the shape of
+;;; `items-center' or `whitespace-break-spaces'; the shape of
 ;;; `terminal-frame-class' beside it.
 (define* (page-body-class #:key (extra '()))
   (if (null? extra) page-body-face
@@ -620,6 +620,17 @@ z-10)' is what keeps a bar of glass under the reader's eye."
                       text-sm
                       font-mono)
                     accent-ink)))
+
+;;; The hand on a link, as a face of its own for the links that are a component's
+;;; rather than this module's: hygguile's own default is
+;;; `hover:text-jeans-blue-900 dark:hover:text-moonstone-100`, and this
+;;; deployment's sheet carries the first of those and no moonstone at all -- so
+;;; on the dark theme the hand took the darker blue, a link dimming into the
+;;; panel it sits on.  A call site that names only `#:color' passes this beside
+;;; it, and the link brightens in both themes as every other link of the console
+;;; does.
+(define-public link-hover-face
+  '(hover:text-asparagus-700 dark:hover:text-olive-300))
 
 ;;;
 ;;; Controls

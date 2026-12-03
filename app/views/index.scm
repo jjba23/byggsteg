@@ -131,7 +131,6 @@ so a row needs less between its columns than it does between its rows."
                                                                gap-4
                                                                flex-wrap
                                                                justify-center
-                                                               align-center
                                                                items-center))))
                                    ,(locale-choose-form G_
                                                         #:selected-locale (if
@@ -165,7 +164,6 @@ so a row needs less between its columns than it does between its rows."
                                                                flex-row
                                                                flex-wrap
                                                                justify-center
-                                                               align-center
                                                                items-center
                                                                gap-6))))
 

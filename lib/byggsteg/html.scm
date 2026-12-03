@@ -430,7 +430,6 @@ to its asset host if it has one."
                                                      #:is-logged-in
                                                      is-logged-in)
                                           (div (@ (class ,(mk-class '(my-4
-                                                                      container
                                                                       mx-auto))))
                                                ,@body))
                                      ,(page-footer G_)))))))
@@ -660,7 +659,6 @@ to its asset host if it has one."
                             (div (@ (class ,(mk-class '(flex flex-row
                                                              flex-wrap
                                                              items-center
-                                                             align-center
                                                              gap-1
                                                              sm:gap-2
                                                              sm:justify-between))))
@@ -703,28 +701,31 @@ to its asset host if it has one."
                                                       flex-wrap
                                                       gap-x-4
                                                       gap-y-1
-                                                      align-center
                                                       items-center))))
                           ,(a (G_ "source")
                               #:href (deployment-source-url)
                               #:family '(font-mono)
                               #:size '(text-sm)
-                              #:color accent-ink)
+                              #:color accent-ink
+                              #:hover link-hover-face)
                           ,(a (G_ "manual")
                               #:href (deployment-manual-url)
                               #:family '(font-mono)
                               #:size '(text-sm)
-                              #:color accent-ink)
+                              #:color accent-ink
+                              #:hover link-hover-face)
                           ,(a (G_ "documentation")
                               #:href (deployment-documentation-url)
                               #:family '(font-mono)
                               #:size '(text-sm)
-                              #:color accent-ink)
+                              #:color accent-ink
+                              #:hover link-hover-face)
                           ,(a (G_ "about")
                               #:href "/about"
                               #:family '(font-mono)
                               #:size '(text-sm)
-                              #:color accent-ink) (a (@ (href "javascript:void(0)")
+                              #:color accent-ink
+                              #:hover link-hover-face) (a (@ (href "javascript:void(0)")
                                                         (class ,(mk-class (append
                                                                            '(no-underline
                                                                              cursor-pointer
@@ -743,7 +744,6 @@ to its asset host if it has one."
                                                       flex-wrap
                                                       gap-x-3
                                                       gap-y-1
-                                                      align-center
                                                       items-center))))
                           ;; The licence line is small print and is read as such:
                           ;; it was in the phosphor, which made the two lines
@@ -889,7 +889,6 @@ to its asset host if it has one."
          ;; this module has just stopped keeping.
          (p (@ (class ,(mk-class '(flex flex-row
                                         flex-wrap
-                                        align-center
                                         items-center
                                         gap-4
                                         py-4))))
@@ -898,7 +897,8 @@ to its asset host if it has one."
             (span (@ (class ,(mk-class '(min-w-0 wrap-break-word))))
                   ,(a (deployment-source-url)
                       #:size '(text-md)
-                      #:color '(text-asparagus-900 dark:text-olive-300))))
+                      #:color '(text-asparagus-900 dark:text-olive-300)
+                      #:hover link-hover-face)))
 
          ;; The field the pipeline is written in: the console's own textarea
          ;; face (`terminal-textarea'), which is where the ground, the caret, the
@@ -1045,7 +1045,8 @@ its own to log, and the job it retries keeps saying what it said."
                             (assq-ref artifact
                                       'id))
              #:size '(text-md)
-             #:color accent-ink))))
+             #:color accent-ink
+             #:hover link-hover-face))))
 
 (define* (artifact-downloads G_ artifacts)
   "The tarballs a job built, each one a download."
@@ -1167,7 +1168,7 @@ at all (see `pub/js/byggsteg-logs.js')."
              (a (@ (class ,dash-link-face)
                    (href ,logs-link))
                 (div (@ (class ,(mk-class '(flex flex-wrap gap-2 items-center
-                                                 align-center wrap-break-word))))
+                                                 wrap-break-word))))
                      ;; The row's own mark is the green beside its title:
                      ;; runs are read by their titles (`dash-link-face'), and
                      ;; the icons down the left edge are what a reader follows
