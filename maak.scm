@@ -748,11 +748,14 @@ are never removed: a deployment may be serving from one of them."
 (define (olive-css)
   "Refresh the stylesheet the pages read, pruned to the classes they use.
 
-One step, no configuration: the release stylesheet is fetched, every class the
-views name is read out of the sources (`mk-class' arguments and SXML
-attributes), and only the rules those classes reach are written to
-`pub/css/byggsteg.olive.min.css'.  A stylesheet of almost four megabytes becomes a few
-kilobytes, and the file is checked in because it is what an instance serves."
+One step, no configuration: the release stylesheet is fetched, every
+class-shaped word the sources are written with is read -- the quoted lists a
+face is defined as and the ones handed to `mk-class', the strings beside them,
+the scripts under `pub/js', and the component library the pages are built with,
+found on the load path -- and the rules of the words the release defines are
+written to `pub/css/byggsteg.olive.min.css'.  A stylesheet of almost four
+megabytes becomes a few kilobytes, and the file is checked in because it is what
+an instance serves."
   (let ((full "/tmp/byggsteg.olive.full.css"))
     (curl-download (olive-css-stylesheet) #:output full)
     (time-machine-manifest-shell (list "guile" "-L" "./lib" "-L" "."

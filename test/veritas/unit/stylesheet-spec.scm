@@ -14,18 +14,87 @@
 ;;; left as the generator wrote it is four megabytes a page waits for, which is
 ;;; what this suite is here to notice.
 ;;;
+;;; The prune is only as good as the names it is given, and a page is drawn with
+;;; more of them than its own views write: a face is a quoted list defined
+;;; beside the face that hands it on, a script assigns a class by name, and the
+;;; components under the page add faces of their own.  A name the prune did not
+;;; hear is a rule the page is served without -- a panel with no ground, prose
+;;; with no ink -- which no amount of reading the sheet can show.  So the last
+;;; reading below is of a page that was really drawn, and every class on it has
+;;; to be answered by a sheet this deployment serves.
+;;;
 ;;;
 ;;; Code:
 
 (define-module (veritas unit stylesheet-spec)
   #:use-module (veritas veritas)
+  #:use-module (veritas support deployment)
   #:use-module (ice-9 textual-ports)
+  #:use-module (ice-9 regex)
+  #:use-module (srfi srfi-1)
   #:use-module (byggsteg olive-css)
+  #:use-module (byggsteg html)
+  #:use-module (app views about)
+  ;; `sxml->xml-string' is Artanis' own writer, the one `(:mime rc ...)' puts a
+  ;; controller's page through, so the page read below is the one a reader gets.
+  #:use-module (artanis utils)
+  ;; `escape-class-name' is the spelling a stylesheet gives a class, which is
+  ;; what `defines-class?' is asked about; the markup writes the other one.
+  #:use-module (olive-css tree-shaking)
   #:export (spec))
 
 (define sheet
   (call-with-input-file stylesheet-file
     get-string-all))
+
+;;; ====== A page that was really drawn ======
+
+;; The about page is the console's chrome and a page of prose: it goes through
+;; the same head, the same bar, the same glass and the same components every
+;; other page does, so the names on it are the names a reader's browser is
+;; handed.  It is drawn as this project's own deployment (see `(veritas support
+;; deployment)'), which is the page a fresh clone serves.
+(define (a-page-of-the-console)
+  (as-an-unnamed-deployment
+   (lambda ()
+     (sxml->xml-string (about-document (lambda (string)
+                                         string))))))
+
+(define (classes-of markup)
+  "The class names MARKUP is drawn with, as its `class' attributes write them."
+  (delete-duplicates (append-map (lambda (match)
+                                   (string-split (match:substring match 1)
+                                                 #\space))
+                                 (list-matches "class=\"([^\"]*)\""
+                                               markup))
+                     string=?))
+
+;; Every sheet the document links or inlines, which is what a class is answered
+;; by: the utility sheet, the typography, the icon font, and hygguile's own
+;; companion sheet (which the page carries inline, so it is not a file here).
+(define (served-sheets)
+  (apply string-append
+         (map (lambda (name)
+                (call-with-input-file (string-append "pub/css/" name)
+                  get-string-all))
+              '("byggsteg.olive.min.css" "fonts.css" "phosphor.css"))))
+
+;; The names a page wears that the utility sheet does not own: hygguile's own
+;; classes (its companion sheet dresses them), the icon font's, and the one
+;; class of the framework's own styling of a script-only control.
+(define (answered-beside-the-utilities? class)
+  (or (string-prefix? "hg-" class)
+      (string-prefix? "ph" class)
+      (string=? class "js-only")))
+
+(define (unanswered-classes)
+  "The class names a drawn page carries that no sheet it serves answers."
+  (let ((sheets (served-sheets)))
+    (remove (lambda (class)
+              (or (string-null? class)
+                  (answered-beside-the-utilities? class)
+                  (defines-class? sheets (escape-class-name class))))
+            (classes-of (a-page-of-the-console)))))
 
 (define stylesheet-suite
   (suite "The stylesheet the pages read"
@@ -46,7 +115,12 @@
                (assert-true (if (file-exists? shipped-stylesheet)
                                 (null? (unsupported-steps))
                                 #t)
-                            #:name "every step a view names exists"))))
+                            #:name "every step a view names exists"))
+         (test "a page the components drew is answered by the sheet it serves"
+               #:shuffle? #f
+               (assert-empty #:name
+                "every class on the page is a rule, or a name the page dresses itself"
+                #:got (unanswered-classes)))))
 
 (define (spec)
   (veritas-run stylesheet-suite))

@@ -1691,14 +1691,22 @@ one asks `maak` for a sheet that has it rather than inventing a stylesheet of it
 own beside it.
 
 That sheet is generated rather than written: `maak olive-css` fetches the
-stylesheet the pinned Olive CSS release ships for byggsteg, reads every class the
-views name -- the quoted lists handed to `mk-class`, and the SXML attributes
-beside them -- and keeps only the rules those classes reach, so the file a
-deployment serves is twelve kilobytes instead of almost four megabytes.  A class
-a view names that the framework does not have is therefore a class the build
-reports: the report counts the hooks, the icons served from elsewhere and the
-classes hygguile's components bring, and a class that asks for an opacity step
-the framework does not generate is named, failing the build until it is corrected.
+stylesheet the pinned Olive CSS release ships for byggsteg, reads every
+class-shaped word its sources are written with -- the quoted list a face is
+defined as and the one handed to `mk-class`, a class a view appends to a string,
+a script a page runs one from, and the faces the component library writes above
+the page -- and keeps the rules of the words the release defines as classes, so
+the file a deployment serves is twenty-five kilobytes instead of almost four
+megabytes.  The release stylesheet is the filter, which is what keeps a word of
+prose from being read as a class, and a name defined anywhere the sources spell
+it from being lost.  A class a view names that the framework does not have is
+therefore a class the build reports: the report counts the hooks, the icons
+served from elsewhere and the classes hygguile's components bring, and a class
+that asks for an opacity step the framework does not generate is named, failing
+the build until it is corrected.  The suite reads a page that was really drawn --
+the about page, its chrome and every component a page can meet -- and asks that
+every class on it be answered by a sheet the deployment serves, so a face the
+scan misses is a red test rather than a panel with no ground.
 
 ------------------
 
