@@ -11,7 +11,7 @@
             font-file-slug fonts hot-reload hr i18n-compile i18n-compile* 
             i18n-extract* i18n-init* i18n-init-en i18n-init-es i18n-init-nl 
             i18n-merge i18n-merge* i18n-new-template i18n-update-template 
-            import-production-database import-production-env init-db 
+            import-production-database import-production-env init-db js js-check
             kill-server local-login migrate olive-css production-server 
             prune-old-runs prune-tag-clones repl server slurp source-check 
             sweep-artifacts test web-font-faces version version-check 
@@ -424,10 +424,20 @@ failure inside this project: `Wrong type to apply: #<syntax-transformer test>'
 at the first test of a suite, on a spec whose source is untouched and whose
 suite passes when compiled afresh.  Compiling from source every run costs a few
 seconds and makes the reading depend on the specs alone, which is what a suite
-that is run to judge a change has to be."
+that is run to judge a change has to be.
+
+The scripts are read as well as the specs: the TypeScript under `resources/js' is
+type-checked, and `pub/js' is compared with what it compiles to, so a type error
+and a served script that has gone stale are both failures of this task.  What a
+page hands a script -- the addresses, the ids, the states and a meter's
+configuration -- is what the page specs read."
   ;; Read before the suite is asked anything: a file that does not read fails
   ;; the run by name, rather than leaving the specs that import it absent.
   (source-check)
+  ;; The scripts are part of what the suite judges: a type error, or a checked-in
+  ;; script that is not what its source compiles to, is a test failure before a
+  ;; page is read.  Nothing is written here -- `maak js' is the task that writes.
+  (js-check)
   (time-machine-manifest-shell
    (list "guile" "--fresh-auto-compile"
          "-L" "./lib" "-L" "." "-L" "./test"
@@ -561,6 +571,10 @@ drawn from the modules' commentaries by `maak docs'."
 
 (define (dev)
   "Developer's setup."
+  ;; The scripts a page runs are compiled before the server reads them, so the
+  ;; tree a developer edits in is the tree the browser is served from; a change
+  ;; to a script is `maak js' again, which restarts the server with it.
+  (js)
   (hot-reload))
 
 (define (kill-server)
@@ -751,16 +765,54 @@ are never removed: a deployment may be serving from one of them."
 One step, no configuration: the release stylesheet is fetched, every
 class-shaped word the sources are written with is read -- the quoted lists a
 face is defined as and the ones handed to `mk-class', the strings beside them,
-the scripts under `pub/js', and the component library the pages are built with,
-found on the load path -- and the rules of the words the release defines are
-written to `pub/css/byggsteg.olive.min.css'.  A stylesheet of almost four
-megabytes becomes a few kilobytes, and the file is checked in because it is what
-an instance serves."
+the scripts under `pub/js' and the TypeScript they are compiled from, and the
+component library the pages are built with, found on the load path -- and the
+rules of the words the release defines are written to
+`pub/css/byggsteg.olive.min.css'.  A stylesheet of almost four megabytes becomes
+a few kilobytes, and the file is checked in because it is what an instance
+serves."
   (let ((full "/tmp/byggsteg.olive.full.css"))
     (curl-download (olive-css-stylesheet) #:output full)
     (time-machine-manifest-shell (list "guile" "-L" "./lib" "-L" "."
                                        "resources/olive-css/prune.scm")
                                  #:verbose? #t)))
+
+;;; The scripts a page runs are written in TypeScript and compiled here, the way
+;;; the stylesheet is generated here: `resources/js' holds what a maintainer
+;;; edits, `pub/js' holds what a browser is served, and the compiled file is
+;;; checked in because it is part of what an instance answers with.  The two
+;;; tasks are one build and its reading:
+;;
+;;   maak js         compile resources/js/*.ts into pub/js/*.js
+;;   maak js-check   type-check them and write nothing
+;;
+;; The compiler is the release the manifest pins (`node-typescript'), not
+;; whatever a machine happens to have on its path, so a checkout compiles the
+;; same everywhere.  `maak test' reads the sources with `js-check' first: a type
+;; error is a test failure, and a stale `pub/js' is what the suite's own
+;; `js-spec' notices.
+(define (js)
+  "Compile the TypeScript sources into the scripts the pages read.
+
+Writes `pub/js/<name>.js' for every `resources/js/<name>.ts', one file each:
+the scripts are classic scripts wrapped in their own function, so nothing is
+bundled and a page asks for the one file it runs."
+  (time-machine-manifest-shell (list "tsc" "--project" "tsconfig.json")
+                               #:verbose? #t))
+
+(define (js-check)
+  "Type-check the TypeScript sources, and check the served scripts are current.
+
+The sources are compiled into a directory of their own and compared with
+`pub/js': a type error fails here, and so does a checked-in script that is not
+what its source compiles to.  Nothing in the tree is written, which is what a
+suite that is run to judge a change needs."
+  (time-machine-manifest-shell
+   (list "sh" "-c"
+         "'rm -rf /tmp/byggsteg-js-check
+tsc --project tsconfig.json --outDir /tmp/byggsteg-js-check
+diff -r /tmp/byggsteg-js-check pub/js'")
+   #:verbose? #t))
 
 ;; The three families `pub/css/fonts.css' declares, as the CSS itself names
 ;; them.  They are libre -- SIL Open Font License 1.1, all three -- so a

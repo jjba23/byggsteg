@@ -292,6 +292,10 @@ projects are installed under share/olive-css/resources/css.")
                           ;; `maak olive-css' prunes the stylesheet the pages
                           ;; read with this library.
                           guile-olive-css
+                          ;; `maak js' compiles the TypeScript sources the pages
+                          ;; run; the compiler is the pinned release, not
+                          ;; whatever a machine happens to have on its path.
+                          (specification->package "node-typescript")
                           (specification->package "gettext")
                           (specification->package "make")
                           ;; `time' measures a command's CPU and peak memory for
