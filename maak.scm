@@ -806,10 +806,15 @@ bundled and a page asks for the one file it runs."
 The sources are compiled into a directory of their own and compared with
 `pub/js': a type error fails here, and so does a checked-in script that is not
 what its source compiles to.  Nothing in the tree is written, which is what a
-suite that is run to judge a change needs."
+suite that is run to judge a change needs.
+
+`set -e` is what makes the first half of that true: without it a compiler that
+fails would leave the comparison to answer for the run, and a type error with a
+current `pub/js' would be read as a pass."
   (time-machine-manifest-shell
    (list "sh" "-c"
-         "'rm -rf /tmp/byggsteg-js-check
+         "'set -e
+rm -rf /tmp/byggsteg-js-check
 tsc --project tsconfig.json --outDir /tmp/byggsteg-js-check
 diff -r /tmp/byggsteg-js-check pub/js'")
    #:verbose? #t))
