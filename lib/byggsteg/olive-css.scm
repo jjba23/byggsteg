@@ -25,9 +25,10 @@
 ;;; the sources spell it is kept.
 ;;;
 ;;; The trees read are the views and the code that feeds them (`app', `lib'),
-;;; the scripts the pages run (`pub/js'), and the component library the pages
-;;; are built with, found on the load path rather than named by a store path:
-;;; the release a build loads is the one whose faces the pages wear.
+;;; the scripts the pages run and the TypeScript they are compiled from
+;;; (`pub/js', `resources/js'), and the component library the pages are built
+;;; with, found on the load path rather than named by a store path: the release
+;;; a build loads is the one whose faces the pages wear.
 ;;;
 ;;; One place knows the files fetched and written and the scan between them, so
 ;;; the build script and its test cannot drift.
@@ -68,14 +69,16 @@
   '("app" "lib"))
 
 ;;; Every tree a class is written in: the views and their code, the scripts the
-;;; pages run a class from, and the component library whose faces they wear.
+;;; pages run and the TypeScript they are compiled from, and the component
+;;; library whose faces they wear.
 (define scan-directories
-  '("app" "lib" "pub/js"))
+  '("app" "lib" "pub/js" "resources/js"))
 
-;;; The files those trees are read as.  A view is a `.scm', a script a `.js', and
-;;; a template a deployment adds later is the suffixes its own page carries.
+;;; The files those trees are read as.  A view is a `.scm', a script a `.js', its
+;;; source a `.ts', and a template a deployment adds later is the suffixes its
+;;; own page carries.
 (define scanned-suffixes
-  '(".scm" ".sld" ".sls" ".sxml" ".html" ".js"))
+  '(".scm" ".sld" ".sls" ".sxml" ".html" ".js" ".ts"))
 
 ;;; What the scan answered, once it has been asked: see `named-classes'.
 (define scan-cache

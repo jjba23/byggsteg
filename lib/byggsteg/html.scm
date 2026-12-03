@@ -320,46 +320,14 @@ to its asset host if it has one."
     ;; Olive switches its dark palette on `data-theme' at the root element, and
     ;; the attribute below is what makes the terminal dark without any script:
     ;; the phosphor screen is the theme byggsteg is read in.  A reader who has
-    ;; chosen light -- with hygguile's moon/sun button -- is honoured by the
-    ;; inline script, which runs before the first paint; hygguile's own
+    ;; chosen light -- with hygguile's moon/sun button -- is honoured by a
+    ;; script of its own that runs before the first paint; hygguile's own
     ;; `remember-dark-theme' script only runs once the document is parsed, so
     ;; on its own it would flash the dark palette first.
     `(,doctype-html (html (@ (lang en)
                              (data-theme "dark"))
                           (head (title ,title)
                                 ,maybe-auto-refresh
-                                ;; The theme is set before the first paint, and
-                                ;; so is the colour scheme the browser draws its
-                                ;; own furniture in: a scrollbar, the plate a
-                                ;; `<select>' unfolds, a checkbox, the field an
-                                ;; autofill paints.  Olive's sheet says nothing
-                                ;; about it -- `color-scheme' is not one of its
-                                ;; utilities, and there would be no class to put
-                                ;; it on anyway -- and a document that says
-                                ;; nothing is read as light, whatever theme the
-                                ;; markup is wearing.  On the phosphor screen
-                                ;; that is a white scrollbar and a white
-                                ;; dropdown, which is the opposite of what the
-                                ;; theme asks for; naming the scheme is what
-                                ;; puts them in it.  The choice is watched as
-                                ;; well as read, because the moon/sun button
-                                ;; hygguile draws flips `data-theme' on its own.
-                                (script (@ (type "text/javascript"))
-                                        "
-(function () {
-  var root = document.documentElement
-  var choice = null
-  try { choice = localStorage.getItem('data-theme') } catch (error) { choice = null }
-  var scheme = function () {
-    root.style.colorScheme = root.getAttribute('data-theme') === 'light' ? 'light' : 'dark'
-  }
-  root.setAttribute('data-theme', choice === 'light' ? 'light' : 'dark')
-  scheme()
-  if (typeof MutationObserver !== 'undefined') {
-    new MutationObserver(scheme).observe(root, {attributes: true, attributeFilter: ['data-theme']})
-  }
-})()
-")
                                 ,(hygguile-recommended-meta)
                                 ,@(discovery-meta #:title title
                                                   #:description description
@@ -370,6 +338,33 @@ to its asset host if it has one."
                                          (href ,(asset-url
                                                  "/css/byggsteg.olive.min.css")))
                                       "")
+                                ;; The theme is set before the first paint,
+                                ;; and so is the colour scheme the browser
+                                ;; draws its own furniture in: a scrollbar, the
+                                ;; plate a `<select>' unfolds, a checkbox, the
+                                ;; field an autofill paints.  Olive's sheet says
+                                ;; nothing about it -- `color-scheme' is not one
+                                ;; of its utilities, and there would be no class
+                                ;; to put it on anyway -- and a document that
+                                ;; says nothing is read as light, whatever theme
+                                ;; the markup is wearing.  On the phosphor screen
+                                ;; that is a white scrollbar and a white
+                                ;; dropdown, which is the opposite of what the
+                                ;; theme asks for; naming the scheme is what puts
+                                ;; them in it.  The choice is watched as well as
+                                ;; read, because the moon/sun button hygguile
+                                ;; draws flips `data-theme' on its own.
+                                ;;
+                                ;; The script is a file of its own
+                                ;; (`resources/js/theme.ts') rather than a block
+                                ;; of script, and it is synchronous: a deferred
+                                ;; script would run after the first paint, which
+                                ;; is the flash it exists to prevent.  It is
+                                ;; named after the sheets so that the browser
+                                ;; finds them first, and still before the body,
+                                ;; so it runs before anything is painted.
+                                (script (@ (type "text/javascript")
+                                           (src ,(asset-url "/js/theme.js"))) "")
                                 ;; The page-view script, when the deployment
                                 ;; has somewhere of its own to report to.
                                 ,@(analytics-script)

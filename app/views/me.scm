@@ -6,6 +6,7 @@
 (define-module (app views me)
   #:use-module (byggsteg faces)
   #:use-module (byggsteg permissions)
+  #:use-module (byggsteg preferences)
   #:use-module (byggsteg domain password)
   #:use-module (byggsteg html)
   #:use-module (artanis artanis)
@@ -16,6 +17,8 @@
   #:use-module (ice-9 i18n)
   #:use-module (ice-9 textual-ports)
   #:use-module (ice-9 string-fun)
+  ;; The rules a password is read against travel to the meter as JSON.
+  #:use-module (json)
   #:export (me-page users-page reset-password-page new-user-page
                     edit-user-page))
 
@@ -245,100 +248,32 @@
 ;; in the browser: a form that had to ask the server how the password it holds is
 ;; doing would be a form that answers a page too late to be any use.  What the
 ;; meter says is a courtesy, and the submission is what decides.
-(define (password-strength-meter-js G_)
-  (let* ((captions (format #f
-                    "{empty: ~s, weak: ~s, fair: ~s, good: ~s, strong: ~s}"
-                    (G_ "empty")
-                    (G_ "weak")
-                    (G_ "fair")
-                    (G_ "good")
-                    (G_ "strong")))
-         (lacking-names (format #f "{length: ~s, variety: ~s, repetition: ~s}"
-                                (G_ (assq-ref password-rules
-                                              'length))
-                                (G_ (assq-ref password-rules
-                                              'variety))
-                                (G_ (assq-ref password-rules
-                                              'repetition))))
-         (script (format #f
-                  "
-(() => {
-  const minimumLength = ~a
-  const minimumKinds = ~a
-  const passphraseLength = ~a
-  const captions = ~a
-  const lackingNames = ~a
-  const needsCaption = ~s
-  // The tints a bar is filled with, read by how many bars the reading fills:
-  // the form's own palette, so the meter is drawn by the stylesheet every other
-  // page is drawn by rather than by colours of its own.
-  const tints = ['bg-stone-300 dark:bg-onyx-700',
-                 'bg-stone-500',
-                 'bg-olive-500',
-                 'bg-asparagus-700',
-                 'bg-asparagus-900']
-  const weakenedToStrongest = ['empty', 'weak', 'fair', 'good', 'strong']
-  const fields = ['new-password', 'confirm-password']
-    .map((name) => document.getElementsByName(name)[0])
-    .filter((field) => field !== undefined && field !== null)
-  const reading = document.getElementById('password-strength-reading')
-  const lacking = document.getElementById('password-strength-missing')
-  const bars = [0, 1, 2, 3].map((n) => document.getElementById('password-strength-bar-' + n))
-  const kindsOf = (password) => {
-    const kinds = new Set()
-    for (const character of password) {
-      if (character >= '0' && character <= '9') { kinds.add('digit') }
-      else if (character.toLowerCase() !== character.toUpperCase()) {
-        kinds.add(character === character.toUpperCase() ? 'upper' : 'lower')
-      } else { kinds.add('other') }
-    }
-    return kinds
-  }
-  const repeated = (password) => password.length > 1 &&
-    [...password].every((character) => character === password[0])
-  const read = (password) => {
-    const kinds = kindsOf(password)
-    const misses = []
-    if (password.length < minimumLength) { misses.push('length') }
-    if (kinds.size < minimumKinds && password.length < passphraseLength) {
-      misses.push('variety')
-    }
-    if (repeated(password)) { misses.push('repetition') }
-    let how = 'empty'
-    if (password.length > 0) {
-      if (password.length < minimumLength || kinds.size < 2 || repeated(password)) {
-        how = 'weak'
-      } else if (kinds.size < minimumKinds && password.length < passphraseLength) {
-        how = 'fair'
-      } else if (kinds.size >= 4) { how = 'strong' }
-      else { how = 'good' }
-    }
-    return {how: how, misses: misses}
-  }
-  const draw = () => {
-    const answer = read(fields.length > 0 ? fields[0].value : '')
-    const filled = weakenedToStrongest.indexOf(answer.how)
-    if (reading) { reading.textContent = captions[answer.how] }
-    if (lacking) {
-      lacking.textContent = answer.misses.length > 0
-        ? needsCaption + ': ' + answer.misses.map((r) => lackingNames[r]).join(', ')
-        : ''
-    }
-    bars.forEach((bar, index) => {
-      if (bar) { bar.className = index < filled ? tints[filled] : tints[0] }
-    })
-  }
-  fields.forEach((field) => field.addEventListener('input', draw))
-  draw()
-})()
-"
-                  minimum-password-length
-                  minimum-password-kinds
-                  passphrase-length
-                  captions
-                  lacking-names
-                  (G_ "a password needs"))))
-    script))
+;;
+;; The reading itself is a script of the deployment's own (`resources/js/
+;; password-strength.ts'), compiled and checked like every other script a page
+;; runs; what the page hands it is this configuration, as JSON in a `script'
+;; element of a type no browser executes -- the one place a translated word and
+;; a deployment's number can travel.  A `<` is escaped because a JSON document
+;; sits inside an element whose text ends at the first `</script>'.
+(define (password-strength-config-json G_)
+  (string-replace-substring
+   (scm->json-string
+    `(("minimumLength" . ,minimum-password-length)
+      ("minimumKinds" . ,minimum-password-kinds)
+      ("passphraseLength" . ,passphrase-length)
+      ("captions" . (("empty" . ,(G_ "empty"))
+                     ("weak" . ,(G_ "weak"))
+                     ("fair" . ,(G_ "fair"))
+                     ("good" . ,(G_ "good"))
+                     ("strong" . ,(G_ "strong"))))
+      ("missing" . (("length" . ,(G_ (assq-ref password-rules
+                                                'length)))
+                    ("variety" . ,(G_ (assq-ref password-rules
+                                                 'variety)))
+                    ("repetition" . ,(G_ (assq-ref password-rules
+                                                    'repetition)))))
+      ("needs" . ,(G_ "a password needs"))))
+   "<" "\\u003c"))
 
 (define* (password-strength-meter G_)
   "The rules a new password is read against, and a meter reading it as it is typed."
@@ -367,8 +302,12 @@
                       `(li ,(format #f "~a: ~a"
                                     (G_ "a password needs")
                                     (G_ (cdr rule))))) password-rules))
-         (script (@ (type "text/javascript"))
-                 ,(password-strength-meter-js G_)))))
+         (script (@ (type "application/json")
+                    (id "password-strength-config"))
+                 ,(password-strength-config-json G_))
+         (script (@ (type "text/javascript")
+                    (defer "")
+                    (src ,(asset-url "/js/password-strength.js"))) ""))))
 
 (define* (reset-password-page G_
                               #:key token email)

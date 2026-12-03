@@ -82,7 +82,7 @@ written in Lisp (GNU Guile Scheme).
 
 ** What it is built with
 
-byggsteg is powered by: [[https://www.gnu.org/software/guile/][Guile Scheme]], [[https://artanis.dev/][GNU Artanis]], [[https://sqlite.org/][SQLite]], [[https://codeberg.org/jjba23/olive-css][Olive CSS]], [[https://codeberg.org/jjba23/maak][Maak]], the [[https://codeberg.org/jjba23/kracht][kracht]] prelude, [[https://codeberg.org/jjba23/hygguile][hygguile]] for its pages, [[https://codeberg.org/jjba23/bewaking][bewaking]] for its sessions, [[https://codeberg.org/jjba23/veritas][veritas]] for its tests and Emacs for its manual.
+byggsteg is powered by: [[https://www.gnu.org/software/guile/][Guile Scheme]], [[https://artanis.dev/][GNU Artanis]], [[https://sqlite.org/][SQLite]], [[https://codeberg.org/jjba23/olive-css][Olive CSS]], [[https://codeberg.org/jjba23/maak][Maak]], the [[https://codeberg.org/jjba23/kracht][kracht]] prelude, [[https://codeberg.org/jjba23/hygguile][hygguile]] for its pages, [[https://codeberg.org/jjba23/bewaking][bewaking]] for its sessions, [[https://codeberg.org/jjba23/veritas][veritas]] for its tests, TypeScript for the scripts its pages run and Emacs for its manual.
 
 There is no message broker and no job server beside it: the queue is a table in
 the database the console already reads, and the one thing that works it is a
@@ -1707,6 +1707,41 @@ the build until it is corrected.  The suite reads a page that was really drawn -
 the about page, its chrome and every component a page can meet -- and asks that
 every class on it be answered by a sheet the deployment serves, so a face the
 scan misses is a red test rather than a panel with no ground.
+
+------------------
+
+** On the scripts a page runs
+
+Everything a page does after it is drawn is a script of this deployment's: the
+mark a form wears while it is being sent, the log that arrives while a build is
+printing, the list of runs that keeps itself current, the theme chosen before
+the first paint, the meter a password is read against while it is typed, and the
+page-view client of Symbanta.  They are written in TypeScript under
+`resources/js' and compiled to `pub/js', which is what a browser is served: one
+file each, with no bundler and no framework, so a page asks for the one script it
+runs and a reader can still read the file that is served.
+
+#+begin_src sh
+maak js         # compile resources/js/*.ts into pub/js/*.js
+maak js-check   # type-check them, and refuse a served script that is stale
+#+end_src
+
+`maak test` runs `js-check` before the suite, so a type error -- or a script
+edited in `pub/js' without its source -- is a red test.  The compiler is the
+`node-typescript` release the manifest pins, not whatever `tsc` a machine happens
+to have on its path, and the compiled file is checked in because it is part of
+what an instance serves.  Every file is a classic script wrapped in a function of
+its own: nothing is a module, so nothing needs a loader.
+
+What a page hands a script is markup: the addresses, ids and states travel in
+`data-' attributes, and the rules a password is read against travel in a `script'
+element of a type no browser executes (`application/json'; the page's structured
+data and its speculation rules are the two others).  A `script' element of this
+project with JavaScript written into it is the thing this layout ended, and the
+suite reads the sources for one -- the component library's own inline scripts are
+the library's, and are not this project's to compile.  The theme is the one script
+in a page's head, and the one script not deferred: it has to be read before the
+first paint, or a reader who chose light sees the dark palette flash first.
 
 ------------------
 

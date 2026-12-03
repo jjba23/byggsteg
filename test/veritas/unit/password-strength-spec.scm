@@ -23,7 +23,10 @@
   #:use-module (veritas veritas)
   #:use-module (byggsteg domain password)
   #:use-module (app views me)
-  #:use-module (sxml simple)
+  ;; `sxml->xml-string' is the writer the server puts a page through, and the
+  ;; one that leaves the text of a `script' element as it was written -- which
+  ;; is what the meter's configuration is.
+  #:use-module (artanis utils)
   #:use-module (ice-9 textual-ports)
   #:use-module (ice-9 format)
   #:use-module (srfi srfi-1)
@@ -72,11 +75,10 @@ endpoint would keep it."
   ;; are taken from one page of markup rather than rendered per assertion.  The
   ;; translator is handed back what it is given, which is what stands in for a
   ;; deployment whose locale has no entry of its own for a message.
-  (with-output-to-string (lambda ()
-                           (sxml->xml ((@@ (app views me)
-                                           password-strength-meter)
-                                       (lambda (message)
-                                         message))))))
+  (sxml->xml-string ((@@ (app views me)
+                         password-strength-meter)
+                     (lambda (message)
+                       message))))
 
 (define (lists-every-rule?)
   "Whether the form lists the rules a password is read against, in the words the
@@ -87,20 +89,29 @@ deployment keeps them in."
 
 (define (counts-by-the-deployments-numbers?)
   "Whether the meter counts by the numbers the endpoint keeps, rather than by
-numbers of its own that were written into the page once and left there."
+numbers of its own that were written into the page once and left there.
+
+The numbers are not in the script: the script is a file of the deployment's own
+(`pub/js/password-strength.js'), and what the page hands it is the configuration
+beside the meter -- the one place a deployment's number and a translated word
+can travel to a script that is cached between pages."
   (every (lambda (number)
            (and (string-contains meter-markup number) #t))
-         (list (format #f "const minimumLength = ~a" minimum-password-length)
-               (format #f "const minimumKinds = ~a" minimum-password-kinds)
-               (format #f "const passphraseLength = ~a" passphrase-length))))
+         (list (format #f "\"minimumLength\":~a" minimum-password-length)
+               (format #f "\"minimumKinds\":~a" minimum-password-kinds)
+               (format #f "\"passphraseLength\":~a" passphrase-length))))
 
 (define (reads-a-password-as-it-is-typed?)
-  "Whether the page carries the element the reading is written into, and one bar
-per reading a password can be given.
+  "Whether the page carries the element the reading is written into, one bar per
+reading a password can be given, and the script that fills them.
 
 The bars are counted by their ids rather than by the name they share with the
 script that fills them: the script names one bar and the page draws four."
   (and (string-contains meter-markup "password-strength-reading")
+       (string-contains meter-markup
+                        "type=\"application/json\" id=\"password-strength-config\"")
+       (string-contains meter-markup "src=\"/js/password-strength.js\"")
+       (file-exists? "pub/js/password-strength.js")
        (= 4
           (count-occurrences meter-markup "id=\"password-strength-bar-"))))
 
