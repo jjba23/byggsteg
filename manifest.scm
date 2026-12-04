@@ -19,6 +19,7 @@
              (gnu packages nss)
              (gnu packages password-utils)
              (gnu packages gnupg)
+             (gnu packages gettext)
              (gnu packages guile-xyz)
              (gnu packages pkg-config)
              (guix build-system guile)
@@ -372,6 +373,20 @@ projects are installed under share/olive-css/resources/css.")
                 (string-append "ffi-binding \""
                                (assoc-ref inputs "argon2")
                                "/lib/libargon2.so\"")))))
+         ;; `(artanis db)' autoloads `dbi-params-query' and
+         ;; `dbi-affected-rows', which guile-dbi only grew in 3.1 (Guix carries
+         ;; 2.1.8).  Guile resolves an autoload all at once, so one absent name
+         ;; leaves the whole module unbound and the pool cannot open; the two are
+         ;; dropped here instead.  The cost is that a `DB-query' handed
+         ;; `#:params', and `DB-affected-rows', need a newer guile-dbi; a plain
+         ;; finished SQL string, which is all this project asks of it, still
+         ;; works.  Bumping guile-dbi would drag the guile-dbd drivers that
+         ;; mutastructura migrates with along with it.
+         (add-after 'unpack 'trim-dbi-autoload
+           (lambda _
+             (substitute* "artanis/db.scm"
+               (("[[:space:]]+dbi-params-query") "")
+               (("[[:space:]]+dbi-affected-rows") ""))))
          (add-before 'build 'set-shell
            (lambda _ (setenv "SHELL" "/bin/sh")))
          (add-before 'install 'substitute-root-dir

@@ -2,6 +2,11 @@
 .guix
 *~
 tmp/*
+# Artanis' own private files live under prv/ from master on: the framework's
+# sqlite file is prv/byggsteg.sqlite3.  The directory is kept, its contents are
+# not.
+prv/*
+!prv/.gitkeep
 byggsteg.db
 byggsteg.db-shm
 byggsteg.db-wal

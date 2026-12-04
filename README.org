@@ -1145,7 +1145,7 @@ If you are hosting this for production, run Byggsteg as a Shepherd service so th
 
 ** Where byggsteg writes
 
-Beside its database, byggsteg writes two things to the filesystem: the clones its jobs run in, under ~/etc/byggsteg/job-clone/~, and the tarballs they collect, under ~/etc/byggsteg/artifacts/~. ~maak dir-install~ creates the first of those and changes the ownership of ~/etc/byggsteg~ to the current user, which is what a first deployment needs before its jobs can clone anything.
+Beside its database, byggsteg writes two things to the filesystem: the clones its jobs run in, under ~/etc/byggsteg/job-clone/~, and the tarballs they collect, under ~/etc/byggsteg/artifacts/~. Artanis keeps a database of its own beside them, at ~prv/byggsteg.sqlite3~ in the directory the server is started from -- not the ~byggsteg.db~ byggsteg reads and writes -- so that directory has to exist and be writable; the checkout carries it, and the server makes the file on its first start. ~maak dir-install~ creates the first of those and changes the ownership of ~/etc/byggsteg~ to the current user, which is what a first deployment needs before its jobs can clone anything.
 
 The clones are the half of that a deployment can read and tidy up from the console: ~/clones~ lists them, says where each of them pulls from and how much room it takes, and offers to remove one or to point a project's clones at another origin (see [[*The clones a deployment keeps]]). The tarballs are not browsed anywhere: a collection is offered for download from the run that made it, and a tarball no run names is removed by the worker.
 
