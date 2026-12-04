@@ -20,10 +20,17 @@
             return value.toString(16);
         });
     };
-    const storedSessionId = sessionStorage.getItem('symbanta_session_id');
-    const sessionId = storedSessionId || generateUUID();
-    if (!storedSessionId) {
-        sessionStorage.setItem('symbanta_session_id', sessionId);
+    let sessionId = generateUUID();
+    try {
+        const storedSessionId = sessionStorage.getItem('symbanta_session_id');
+        if (storedSessionId) {
+            sessionId = storedSessionId;
+        }
+        else {
+            sessionStorage.setItem('symbanta_session_id', sessionId);
+        }
+    }
+    catch {
     }
     const createPayload = (eventName) => ({
         domain: DOMAIN_NAME,

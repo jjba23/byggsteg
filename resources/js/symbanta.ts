@@ -68,10 +68,21 @@
     })
   }
 
-  /* A session id limited to the tab's own lifecycle. */
-  const storedSessionId = sessionStorage.getItem('symbanta_session_id')
-  const sessionId = storedSessionId || generateUUID()
-  if (!storedSessionId) { sessionStorage.setItem('symbanta_session_id', sessionId) }
+  /* A session id limited to the tab's own lifecycle.  A browser that refuses
+     storage -- cookies blocked, a partitioned frame -- throws on the read, and
+     the id it throws for is this page's own rather than the script's last
+     line: the first event is worth more than the id that would have named it. */
+  let sessionId = generateUUID()
+  try {
+    const storedSessionId = sessionStorage.getItem('symbanta_session_id')
+    if (storedSessionId) {
+      sessionId = storedSessionId
+    } else {
+      sessionStorage.setItem('symbanta_session_id', sessionId)
+    }
+  } catch {
+    /* The id this page made is the one it reports with. */
+  }
 
   const createPayload = (eventName: EventName): EventPayload => ({
     domain: DOMAIN_NAME,
