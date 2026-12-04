@@ -13,8 +13,8 @@
 ;;; deployment's own chrome -- the bar of glass, the footer, the olive palette --
 ;;; has to come from somewhere else.  Artanis calls what it renders for them a
 ;;; status page, and renders it by looking up a handler registered per status
-;;; with `http-status'; with nothing registered, the body is empty, which is
-;;; what a 404 looks like today.
+;;; with `http-status-register!'; with nothing registered, the body is empty,
+;;; which is what a 404 looks like today.
 ;;;
 ;;; The pages below are that handler's answer: the site's own chrome around a
 ;;; pane of glass that reads like a console reporting what went wrong, with the
@@ -194,7 +194,7 @@ table it fills lives in the framework rather than here, and a status page is
 looked up in it when a request cannot be answered any other way, so registering
 is all a deployment has to do to answer a 404 with a page of its own."
   (for-each (lambda (status)
-              (http-status status
-                           (lambda ()
-                             (error-page status)))) error-statuses)
+              (http-status-register! status
+                                     (lambda ()
+                                       (error-page status)))) error-statuses)
   *unspecified*)

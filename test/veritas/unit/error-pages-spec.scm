@@ -7,9 +7,9 @@
 ;;; The pages for the statuses no view ever sees.
 ;;;
 ;;; Artanis answers a 400, 401, 404 and 500 itself, with whatever handler the
-;;; deployment registered for the status through `http-status' -- and with an
-;;; empty body when there is none, which is what all four of those statuses
-;;; looked like before `(byggsteg errors)' existed.
+;;; deployment registered for the status through `http-status-register!' -- and
+;;; with an empty body when there is none, which is what all four of those
+;;; statuses looked like before `(byggsteg errors)' existed.
 ;;;
 ;;; The readings below take those pages the way the framework takes them: a
 ;;; handler looked up by status, answering with a string it writes as the body of
