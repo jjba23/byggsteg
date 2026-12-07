@@ -22,8 +22,30 @@
              (byggsteg domain log)
              (byggsteg sqlite job)
              (byggsteg sqlite log)
-             (artanis irregex))
+             (artanis irregex)
+             (artanis logger)
+             (byggsteg log))
 ;; Put whatever you want to be called before server initilization here
+
+;; The framework's own lines -- the access line of a response, a warning from
+;; the rate limiter, a websocket handshake or a failure after one -- are handed
+;; to Scriba rather than printed by Artanis: one line per event, at the severity
+;; its status deserves, with the request's method, path, status, client and the
+;; request's own id as context.  `(byggsteg log)' builds that adapter, adopts the
+;; W3C `traceparent' a request arrives with, and opens a trace for a request that
+;; carries none, so one id names a request in the access line and in every line
+;; the request wrote.  It follows Scriba's own seam, so the SCRIBA_* variables the
+;; process was started with (SCRIBA_LOGGER, SCRIBA_LOG_LEVEL, SCRIBA_OUT_PORT)
+;; decide how and where, as they do for the lines byggsteg writes; see "The
+;; server's log" in the manual.
+(current-logger (server-logger))
+
+;; The request is noted on the thread that will serve it, before the route is
+;; dispatched: that is what lets a line written anywhere in the handler name the
+;; request, its path and its trace without the handler passing anything down,
+;; and what makes the access line written at the end of the request name the same
+;; ids.  It has to be registered before the server starts.
+(run-after-request! serve-request!)
 
 (init-server #:statics '(png gif
                              jpg
@@ -53,10 +75,10 @@
 
 (catch #t
        (lambda ()
-         (display "\nloading env.scm\n")
+         (log-debug! "loading env.scm")
          (load "env.scm"))
        (lambda (key . args)
-         (display (format #f "error loading env.scm: ~a: ~a" key args))))
+         (log-warning! "error loading env.scm: ~a: ~a" key args)))
 
 ;; The pages for the statuses Artanis answers itself -- a 404 raised in the
 ;; router, a 400 it could not parse, a 500 out of a controller -- are given to
@@ -79,9 +101,9 @@
   (set! worker-thread
         (call-with-new-thread (lambda ()
                                 (sleep 3) ;delay worker start
-                                (display (format #f "\n~a...\n"
-                                                 (gettext
-                                                  "initializing byggsteg queue worker")))
+                                (log-info! "~a"
+                                           (gettext
+                                            "initializing byggsteg queue worker"))
 
                                 (use-modules (byggsteg job pipeline)
                                              (byggsteg job retention)
@@ -110,15 +132,13 @@
                                          (catch #t
                                                 (lambda ()
                                                   (for-each (lambda (path)
-                                                              (display (format #f
-                                                                               "\nremoved orphaned artifact ~a\n"
-                                                                               path)))
+                                                              (log-info! "removed the orphaned artifact ~a"
+                                                                         path))
                                                             (sweep-orphaned-artifacts-when-due!
                                                              artifact-repo)))
                                                 (lambda (key . args)
-                                                  (display (format #f
-                                                                   "\n  could not sweep artifacts: ~a ~s\n"
-                                                                   key args))))
+                                                  (log-error! "could not sweep artifacts: ~a ~s"
+                                                              key args)))
                                          ;; A tag clone is made once and never
                                          ;; pulled again, so a deployment that
                                          ;; cuts releases holds a copy of the
@@ -130,32 +150,28 @@
                                          (catch #t
                                                 (lambda ()
                                                   (for-each (lambda (path)
-                                                              (display (format #f
-                                                                               "\nremoved the stale tag clone ~a\n"
-                                                                               path)))
+                                                              (log-info! "removed the stale tag clone ~a"
+                                                                         path))
                                                             (prune-tag-clones-when-due!)))
                                                 (lambda (key . args)
-                                                  (display (format #f
-                                                                   "\n  could not prune tag clones: ~a ~s\n"
-                                                                   key args))))
+                                                  (log-error! "could not prune tag clones: ~a ~s"
+                                                              key args)))
                                          (catch #t
                                                 (lambda ()
                                                   (for-each (lambda (run)
-                                                              (display (format #f
-                                                                               "\npruned the run ~a: ~a\n"
-                                                                               (assq-ref run
-                                                                                         'id)
-                                                                               (assq-ref run
-                                                                                         'title))))
+                                                              (log-info! "pruned the run ~a: ~a"
+                                                                         (assq-ref run
+                                                                                   'id)
+                                                                         (assq-ref run
+                                                                                   'title)))
                                                             (prune-old-runs-when-due!
                                                              #:job-repo job-repo
                                                              #:log-repo log-repo
                                                              #:artifact-repo
                                                              artifact-repo)))
                                                 (lambda (key . args)
-                                                  (display (format #f
-                                                                   "\n  could not prune old runs: ~a ~s\n"
-                                                                   key args))))
+                                                  (log-error! "could not prune old runs: ~a ~s"
+                                                              key args)))
                                          ;; A run is removed whole (`remove-run!'),
                                          ;; so a log with no job is not a run
                                          ;; waiting for its half to arrive -- it
@@ -169,26 +185,24 @@
                                          (catch #t
                                                 (lambda ()
                                                   (for-each (lambda (log)
-                                                              (display (format #f
-                                                                               "\nremoved the orphaned log ~a: ~a\n"
-                                                                               (assq-ref log
-                                                                                         'id)
-                                                                               (assq-ref log
-                                                                                         'title))))
+                                                              (log-info! "removed the orphaned log ~a: ~a"
+                                                                         (assq-ref log
+                                                                                   'id)
+                                                                         (assq-ref log
+                                                                                   'title)))
                                                             (sweep-orphaned-logs-when-due!
                                                              #:log-repo
                                                              log-repo)))
                                                 (lambda (key . args)
-                                                  (display (format #f
-                                                                   "\n  could not sweep orphaned logs: ~a ~s\n"
-                                                                   key args))))))))))
+                                                  (log-error! "could not sweep orphaned logs: ~a ~s"
+                                                              key args)))))))))
 
 ;; Add hook on before running the Artanis application to start the queue worker
 (run-before-run! start-worker)
 
 ;; Procedure to stop the byggsteg queue worker
 (define (cancel-worker)
-  (display "\nterminating byggsteg queue worker\n")
+  (log-info! "terminating byggsteg queue worker")
   (cancel-thread worker-thread))
 
 ;; Add a hook on SIGINT to stop the queue worker

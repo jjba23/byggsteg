@@ -13,6 +13,7 @@
   #:use-module (byggsteg domain job)
   #:use-module (byggsteg domain log)
   #:use-module (byggsteg domain artifact)
+  #:use-module (byggsteg log)
   #:use-module (byggsteg sqlite job)
   #:use-module (byggsteg sqlite log)
   #:use-module (byggsteg sqlite artifact)
@@ -86,7 +87,7 @@ stopped here comes back to a queue that does not still hold this job."
     (if command
         (begin
           (atomic-box-set! *restart-request* #f)
-          (display (format #f "\nrestarting byggsteg: ~a\n" command))
+          (log-warning! "restarting byggsteg: ~a" command)
           ($ command) command) #f)))
 
 (define* (run-pipeline-task #:key project
@@ -504,8 +505,14 @@ bundle."
                        (artifact-repo #f)
                        job
                        log)
-  "Run the job row JOB, streaming its output into LOG's row as it is produced."
-  (let* ((specs (append-map expand-job-matrix (job-specs job)))
+  "Run the job row JOB, streaming its output into LOG's row as it is produced.
+
+Everything the pipeline writes about the run while it runs -- the database
+layer's own debug lines included -- is written as a line about this run: the job
+id and the log id are bound for the whole of it, so a reader who greps one id in
+the deployment's log has the run and what was said about it."
+  (with-job-context job log
+    (let* ((specs (append-map expand-job-matrix (job-specs job)))
          (log-id (if log
                      (assq-ref log
                                'id) #f))
@@ -537,7 +544,16 @@ bundle."
                                            artifacts)))))
          (succeeded? (car outcome))
          (log-text (cdr outcome)))
-    (display (format #f "\nsucceeded?: ~a\n" succeeded?))
+    ;; The run's own log row has what the steps printed; this line is for the
+    ;; deployment's log, where a reader asks what the worker did -- so it names
+    ;; the run, its log and how it went, at the level that deserves.
+    (if succeeded?
+        (log-success! "the job finished: ~a"
+                      (assq-ref job
+                                'title))
+        (log-error! "the job failed: ~a"
+                    (assq-ref job
+                              'title)))
     ;; Only refresh the log when the job actually has one, and let the stream
     ;; hand over whatever it was still holding before the last write goes in.
     (if log-id
@@ -562,7 +578,7 @@ bundle."
     ;; A job that version updates byggsteg -- and so stops the daemon running it
     ;; -- is only restarted once its row says how it went.  Written after the
     ;; update above: a job that this stops has still been recorded.
-    (run-requested-restart!)))
+    (run-requested-restart!))))
 
 ;;;
 ;;; The queue worker's sweep
@@ -613,9 +629,8 @@ worker process, and it makes one visit to the queue at a time."
                                    ;; to the queue.
                                    (catch #t work-through-queue
                                           (lambda (key . args)
-                                            (display (format #f
-                                                      "\n  a worker stopped: ~a ~s\n"
-                                                      key args))))
+                                            (log-error! "a worker stopped: ~a ~s"
+                                                        key args)))
                                    (note-worker-stopped! stopped workers
                                                          finished))))
                   (iota workers))
@@ -635,9 +650,13 @@ worker process, and it makes one visit to the queue at a time."
                          #:job job
                          #:log log))
          (lambda (key . args)
-           (display (format #f "\n  could not run job ~a: ~a ~s\n"
-                            (assq-ref job
-                                      'id) key args))
+           ;; The run raised, so this line is the one that says so: it carries
+           ;; the job and its log, which is what a reader has to hand.
+           (with-job-context job log
+                             (log-error! "could not run job ~a: ~a ~s"
+                                         (assq-ref job
+                                                   'id)
+                                         key args))
            (fail-job #:job-repo job-repo
                      #:job job))))
 
@@ -701,11 +720,6 @@ claim a database could hand out."
            (run-fallible-pipeline #:job-repo job-repo
                                   #:log-repo log-repo))
          (lambda (key . args)
-           (display (format #f "
-  ===========
-  exception occured running pipeline: ~a
-  ~a
-  ===========
-  " key
-                            args))
+           (log-error! "the queue worker's sweep raised: ~a ~a"
+                       key args)
            (sleep 1))))

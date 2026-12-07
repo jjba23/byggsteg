@@ -15,6 +15,7 @@
   #:use-module (byggsteg domain job)
   #:use-module (byggsteg domain log)
   #:use-module (byggsteg job pipeline)
+  #:use-module (byggsteg log)
   #:use-module (byggsteg sqlite job)
   #:use-module (byggsteg sqlite log)
   #:use-module (uuid generate)
@@ -71,6 +72,13 @@ the page a run is read on."
                   (log-data . "")
                   (created-at unquote
                               (current-time))))
+    ;; One line for the queuing: it carries the request that asked for the run
+    ;; (its id and trace, when there is one) and the run's own ids, which is what
+    ;; joins the request's access line to the lines the worker writes about the
+    ;; same job.  A run asked for outside a request -- by a task, by a test --
+    ;; still names the run.
+    (with-run-context new-job-id new-log-id
+      (log-info! "queued ~a" title))
     (list (cons 'job-id new-job-id)
           (cons 'log-id new-log-id)
           (cons 'title title))))
@@ -111,4 +119,7 @@ apart in a list of logs.
                         (job-id unquote new-job-id)
                         (log-data . "")
                         (created-at unquote
-                                    (current-time)))) new-log-id))))
+                                    (current-time))))
+          (with-run-context new-job-id new-log-id
+            (log-info! "queued ~a" title))
+          new-log-id))))

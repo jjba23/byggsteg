@@ -35,8 +35,9 @@ executing either happy-flow-thunk or unhappy-flow-thunk."
                                      needed-permissions
                                      #:present (assoc-ref t
                                                           'owner-permissions)))
-            ;; `token-valid?' (bewaking 0.4.0) checks the payload shape and
-            ;; the `token-expires-at' stamp in one go.
+            ;; `token-valid?' checks the payload shape and the
+            ;; `token-expires-at' stamp in one go; `has-needed-permissions?'
+            ;; is the library's reading of the `owner-permissions' claim.
             (valid (token-valid? #:token t)))
        (cond
          ((and has-needed-permissions valid)
@@ -61,8 +62,9 @@ executing either happy-flow-thunk or unhappy-flow-thunk."
                                      needed-permissions
                                      #:present (assoc-ref t
                                                           'owner-permissions)))
-            ;; `token-valid?' (bewaking 0.4.0) checks the payload shape and
-            ;; the `token-expires-at' stamp in one go.
+            ;; `token-valid?' checks the payload shape and the
+            ;; `token-expires-at' stamp in one go; `has-needed-permissions?'
+            ;; is the library's reading of the `owner-permissions' claim.
             (valid (token-valid? #:token t)))
        (cond
          ((and has-needed-permissions valid)

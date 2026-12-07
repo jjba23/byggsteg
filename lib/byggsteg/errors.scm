@@ -35,6 +35,7 @@
 (define-module (byggsteg errors)
   #:use-module (byggsteg faces)
   #:use-module (byggsteg html)
+  #:use-module (byggsteg log)
   #:use-module (kracht prelude)
   #:use-module (hygguile hygguile)
   #:use-module (artanis artanis)
@@ -79,7 +80,7 @@ with the console's own page rather than a blank one."
        "go back to the job queue, or to the top of the console"))
     ((500)
      '("internal server error" "a step of the server-side pipeline raised"
-       "the trace is in the server's log; ask again once it is read"))
+       "the trace is in the server's log: quote the request id below"))
     (else (list "unexpected status"
                 "the server answered with a status it has no page for"
                 "ask again, and report it if the status keeps coming back"))))
@@ -116,6 +117,24 @@ with the console's own page rather than a blank one."
          (a (@ (href "/")
                (class ,link-face)) "back to the top"))))
 
+(define (error-request-line)
+  "The line that names the request a status page could not answer, or \"\".
+
+Artanis renders a status page with no argument at all, and the page it renders
+is built before any controller reads the locale of the request -- but it is built
+on the thread that served the request, so the id `(byggsteg log)' noted when the
+request started is still readable, and the access line the framework writes at
+the end of that request carries the same one.  A reader who quotes the id lets a
+maintainer find the request, the trace it is part of and the lines it wrote, which
+is the one thing a 500 page can give that the code alone cannot.
+
+A page rendered outside a request (`(error-page 500)' read from a task, say) has
+no such id, and says nothing rather than inventing one."
+  (let ((id (current-request-id)))
+    (if id
+        (format #f "[req] ~a\n" id)
+        "")))
+
 (define (error-body status)
   "STATUS as the body of its page: a pane of glass reporting what went wrong."
   (let* ((account (error-account status))
@@ -135,7 +154,8 @@ with the console's own page rather than a blank one."
                                                     #:tag 'h1
                                                     #:size '(text-2xl)))
                             (p ,reading)
-                            ;; The trace: the command, the error, the hint, and the prompt returned.
+                            ;; The trace: the command, the error, the hint, the request
+                            ;; that could not be answered, and the prompt returned.
                             ,(terminal-pre (string-append (format #f
                                                            "$ byggsteg --status ~a\n"
                                                            status)
@@ -144,7 +164,9 @@ with the console's own page rather than a blank one."
                                                            status name)
                                                           (format #f
                                                                   "[hint] ~a\n"
-                                                                  hint) "$ "))
+                                                                  hint)
+                                                          (error-request-line)
+                                                          "$ "))
                             ,@(error-links status))
                           #:classes '(max-w-prose w-full)
                           #:content-classes '(flex flex-col gap-4)

@@ -30,8 +30,7 @@
   #:use-module (kracht sql)
   #:use-module (sqlite3)
   #:use-module (ice-9 threads)
-  #:use-module (scriba scriba)
-  #:use-module (scriba auto)
+  #:use-module (byggsteg log)
   #:export (database-path sqlite-database-path
                           open-database
                           database
@@ -157,9 +156,6 @@ not close a connection another suite is still using."
 ;;; Running a query
 ;;;
 
-(define s
-  (scriba-auto-logger))
-
 (define (bindable-value value)
   "SQLite has no boolean type and `sqlite-bind' rejects a Scheme boolean, so
 #t and #f travel as the 1 and 0 the columns hold."
@@ -259,8 +255,8 @@ that cursor keeps open, behind it."
   "Curry DB into a reader: `(execute-read \"name\" query)' where QUERY is a
 <sql-query>.  Rows come back as alists keyed by hyphenated column symbols."
   (lambda (name query)
-    (log-debug s "~a query:\n\t~a\n" name
-               (sql-query-sql query))
+    (log-debug! "~a query: ~a" name
+                (sql-query-sql query))
     (with-prepared-statement
      db query
      (lambda (stmt)
@@ -271,8 +267,8 @@ that cursor keeps open, behind it."
                             (set! rows (cons (row->alist column-names
                                                          row)
                                              rows))))
-         (log-debug s "~a rows: ~a\n" name
-                    (length rows))
+         (log-debug! "~a rows: ~a" name
+                     (length rows))
          (reverse rows))))))
 
 (define (db-write db)
@@ -280,8 +276,8 @@ that cursor keeps open, behind it."
 <sql-query>.  The statement runs to completion and its rows, if it returns any,
 are dropped."
   (lambda (name query)
-    (log-debug s "~a query:\n\t~a\n" name
-               (sql-query-sql query))
+    (log-debug! "~a query: ~a" name
+                (sql-query-sql query))
     (with-prepared-statement
      db query
      (lambda (stmt)
@@ -317,6 +313,6 @@ a competing writer can be told to wait rather than fail."
                        (lambda ()
                          (sqlite-exec db "ROLLBACK"))
                        (lambda (rollback-key . rollback-args)
-                         (log-debug s "rollback failed: ~a ~s\n"
-                                    rollback-key rollback-args)))
+                         (log-debug! "rollback failed: ~a ~s"
+                                     rollback-key rollback-args)))
                 (apply throw key args)))))))
