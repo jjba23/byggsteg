@@ -31,6 +31,7 @@
   ;; controller's page through.
   #:use-module (artanis utils)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
   #:use-module (ice-9 regex)
   #:use-module (ice-9 format)
   #:export (spec))
@@ -49,6 +50,27 @@
                                    #:title "form width spec"
                                    #:body (list `(div (@ (class ,(page-body-class)))
                                                       ,node)))))
+
+;; The page serves the framework's companion stylesheet inline, and a stylesheet
+;; is not markup: a comment in that sheet names the controls it dresses -- one
+;; reads "neither of them is an <input>" -- and a reader below that took those
+;; words for controls would be measuring CSS rather than a page.
+(define (markup-alone markup)
+  "MARKUP with the `style' elements it carries, and what is written in them, cut."
+  (let loop ((text markup))
+    (let ((open (string-contains text "<style")))
+      (if open
+          (let ((close (string-contains text "</style>" open)))
+            (if close
+                (loop (string-append (substring text 0 open)
+                                     (substring text
+                                                (+ close (string-length "</style>")))))
+                text))
+          text))))
+
+(define (page-of node)
+  "NODE as the markup a browser is handed, the stylesheets it inlines aside."
+  (markup-alone (markup-of node)))
 
 (define class-pattern
   (make-regexp "class=\"([^\"]*)\""))
@@ -180,17 +202,17 @@ control wears one of the console's field faces, whichever fits it."
 ;;; ====== The pages a reader really meets ======
 
 (define run-job-page
-  (markup-of (job-form G_ "/jobs/manage/submit" #f)))
+  (page-of (job-form G_ "/jobs/manage/submit" #f)))
 
 (define profile-page
-  (markup-of (job-form G_ "/profiles/manage/submit" #t)))
+  (page-of (job-form G_ "/profiles/manage/submit" #t)))
 
 (define search-page
-  (markup-of (search-form G_)))
+  (page-of (search-form G_)))
 
 (define locale-page
-  (markup-of (locale-choose-form G_
-                                 #:selected-locale 'en_US)))
+  (page-of (locale-choose-form G_
+                               #:selected-locale 'en_US)))
 
 ;;; ====== The suite ======
 

@@ -159,20 +159,40 @@ alone and the files `scanned-suffixes' names are the ones read."
    #t
    directory))
 
-(define (named-classes)
-  "Every class-shaped word the sources and the components are written with.
+(define (classes-in trees key)
+  "Every class-shaped word the sources under TREES are written with.
 
-Read once and remembered, because the prune and the reports beside it all ask
-for it and the scan reads every source there is."
-  (or (hash-ref scan-cache 'named)
+Read once and remembered under KEY, because the prune and the reports beside it
+all ask for the same trees and the scan reads every source there is."
+  (or (hash-ref scan-cache key)
       (let ((table (make-hash-table)))
         (for-each (lambda (directory)
                     (read-tree-into! table directory))
-                  (append scan-directories
-                          (list (component-library-directory))))
+                  trees)
         (let ((classes (hash-map->list (lambda (class present) class) table)))
-          (hash-set! scan-cache 'named classes)
+          (hash-set! scan-cache key classes)
           classes))))
+
+(define (named-classes)
+  "Every class-shaped word the sources and the components are written with.
+
+The component library the pages wear is read beside this project's own trees:
+the classes it names in its code are classes a page is drawn with, and a sheet
+pruned without them is a page served without them."
+  (classes-in (append scan-directories
+                      (list (component-library-directory)))
+              'named))
+
+(define (own-classes)
+  "Every class-shaped word this project's own trees are written with.
+
+The component library is left out here, and the reason is the one that keeps
+`named-classes' broad: a library's sources are prose as well as code -- its
+docstrings describe the shapes a media component accepts, its stylesheet
+comments talk about logical properties -- and a report on what this project asked
+for is no business of a word of the library's prose.  The prune above still reads
+the library; it is the reports below that are read of this project alone."
+  (classes-in scan-directories 'own))
 
 ;;; The narrower reading, kept for the report a build prints rather than for the
 ;;; prune: the classes a view declares as a quoted list in a class call, and the
@@ -192,8 +212,9 @@ for it and the scan reads every source there is."
 
 A stylesheet writes the name after a dot and then ends the selector, carries a
 state or a combinator after it, or lists another selector beside it, so the name
-is looked for at one of those boundaries: `.p-2{' and `.p-2,' are rules, while
-`.p-24' is a longer name that merely starts the same way."
+is looked for at one of those boundaries: `.p-2' opening a rule and `.p-2,' in a
+list of them are rules, while `.p-24' is a longer name that merely starts the
+same way."
   (let loop
     ((from 0))
     (let ((at (string-contains sheet (string-append "." class) from)))
@@ -320,10 +341,11 @@ They are the ones worth failing on: the class without its step is in the release
 stylesheet (`bg-x-500' is), so the view meant a tint of a colour the framework
 knows by a step it does not have -- one of 1, 5, 10, 25, 50, 75, 90 and 95.  The
 pruned sheet cannot answer this: a step nobody asked for is a rule the prune
-dropped.  The reading is taken of every name the sources carry rather than of
-`scanned-classes', because a step the release does not generate is exactly a
-name the release does not define, and that is the one kind of miss this check
-exists for."
+dropped.  The reading is taken of every name this project's own trees carry
+rather than of `scanned-classes', because a step the release does not generate is
+exactly a name the release does not define, and that is the one kind of miss this
+check exists for; the component library's trees are left out of it, since a word
+of its prose is not a step this project asked for."
   (let ((sheet (release-sheet-text)))
     (filter (lambda (class)
               (let ((base (without-opacity-step class)))
@@ -331,7 +353,7 @@ exists for."
                      (> (string-length base) 0)
                      (defines-class? sheet base)
                      (not (defines-class? sheet class)))))
-            (named-classes))))
+            (own-classes))))
 
 (define (prune-stylesheet!)
   "Write the stylesheet the pages read, pruned to the classes they use.

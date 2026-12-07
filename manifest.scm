@@ -7,288 +7,44 @@
 (use-modules (guix packages)
              (gnu)
              (gnu packages)
-             (guix utils)
              (guix git-download)
-             (guix download)
              (guix build-system gnu)
-             (gnu packages admin)
              (gnu packages guile)
              (gnu packages curl)
-             (gnu packages base)
              (gnu packages bash)
              (gnu packages nss)
              (gnu packages password-utils)
              (gnu packages gnupg)
              (gnu packages gettext)
-             (gnu packages guile-xyz)
+             ;; Only the bindings this manifest uses are named: these are the
+             ;; names a running Guix may still carry copies of in
+             ;; `(gnu packages guile-xyz)', and a `#:select' keeps them from
+             ;; colliding with the channel's packages imported below.
+             ((gnu packages guile-xyz)
+              #:select (guile-ares-rs
+                        guile-dbi
+                        guile-dbd-sqlite3
+                        guile-redis
+                        guile-uuid))
              (gnu packages pkg-config)
-             (guix build-system guile)
              (gnu packages linux)
              (gnu packages rust-apps)
-             (gnu packages perl)
-             (gnu packages compression)
              (gnu packages sqlite)
-             (gnu packages texinfo)
              (gnu packages autotools)
-             (gnu packages tls)
              (gnu packages emacs)
-             (gnu packages vim)
+             ;; The collection byggsteg is built from -- guile-kracht,
+             ;; guile-scriba, guile-veritas, guile-bewaking, guile-hygguile,
+             ;; guile-olive-css, mutastructura and guile-dokgen -- is taken from
+             ;; the `jointhefreeworld' channel named in channels.scm, which is
+             ;; what pins the release of each.  None of them is defined in this
+             ;; file: a version bump is a channel pin there, not an edit here.
+             ;; They come after the `(gnu ...)' imports so that, should Guix ever
+             ;; carry one of the same names again, the channel's copy is the one
+             ;; the name below refers to.
+             (jointhefreeworld packages applications)
+             (jointhefreeworld packages guile)
              ((guix licenses)
               #:prefix license:))
-
-(define-public guile-hygguile
-  (package
-    (name "guile-hygguile")
-    (version "2.5.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/hygguile.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "1vdqzxs2n97iqk53p0an3fzxrghh12q14v3ahm84yf7pcyyyny2d"))))
-    (build-system guile-build-system)
-    (native-inputs (list guile-uuid guile-3.0))
-    (arguments
-     (list
-      #:source-directory "src"))
-    (home-page "https://codeberg.org/jjba23/hygguile")
-    (synopsis "Web UI component library for Guile Scheme projects")
-    (description
-     "Hygguile is a library that allows you to create cozy web user-interfaces
-using Guile Scheme, by defining an expressive domain-specific language (DSL),
-and by leveraging the power of S-expressions, SXML and TailwindCSS.
-
-The project aims to provide reusable, professional-looking and accessible
-web components, whose names resemble the HTML counterparts, thus
-easing the learning curve, and reducing the cognitive load.")
-    (license license:lgpl3+)))
-
-(define-public guile-kracht
-  (package
-    (name "guile-kracht")
-    (version "0.3.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/kracht.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "0ayazqxg5rcvfpabfican1a2mzix63nklj06ksdb34zlbbiqzcjr"))))
-    (build-system guile-build-system)
-    (native-inputs (list guile-3.0))
-    (arguments
-     (list
-      #:source-directory "src"))
-    (home-page "https://codeberg.org/jjba23/kracht")
-    (synopsis
-     "Good prelude for Guile Scheme, an opt-in enhancement to the standard library")
-    (description
-     "Good prelude for Guile Scheme, an opt-in enhancement to the standard library. kracht means power/strength in the Dutch language, and is also a recursive acronym which stands for: KRACHT Reliable And Consistent Helper Tools")
-    (license license:lgpl3+)))
-
-(define-public guile-bewaking
-  (package
-    (name "guile-bewaking")
-    (version "0.4.7")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/bewaking.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "037czgxcpay9d7yawz2byi1y5nnpp012qpi810p5lvz3xgg1avpy"))))
-    (build-system guile-build-system)
-    (native-inputs (list guile-uuid guile-gcrypt guile-3.0))
-    (arguments
-     (list
-      #:source-directory "src"))
-    (home-page "https://codeberg.org/jjba23/bewaking")
-    (synopsis "Authentication / Authorization library for Guile Scheme")
-    (description
-     "bewaking is a library that helps you with secure tokens.
-It allows you to create and verify lifetime-limited encrypted digital
-credentials that carry information securely.
-
-Tokens are protected through multiple layers of cryptography techniques
-and obfuscation tricks, producing secure tokens you can use for example for
-user sessions on the web or authenticating API calls.")
-    (license license:lgpl3+)))
-
-(define-public guile-scriba
-  (package
-    (name "guile-scriba")
-    (version "0.4.5")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/scriba.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "06b6dqp88n10x495jqazzdb87p2968p3wqccdq2lk2291iyplg73"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"))
-    (propagated-inputs (list guile-json-4))
-    (inputs (list guile-3.0))
-    (synopsis "Structured logging framework for Guile Scheme")
-    (description
-     "Scriba is a structured logging library for GNU Guile that prioritizes
-flexibility and observability.  It provides modular log routing, formatting,
-and filtering, allowing developers to generate human-readable console logs
-during development and machine-readable JSON logs for production environments.
-Key features include an auto-logger configured via environment variables,
-dynamically scoped log contexts using Scheme parameters, ahead-of-time log
-level filtering, and minimal runtime overhead achieved through memoization
-and compile-time macros.")
-    (home-page "https://codeberg.org/jjba23/scriba")
-    (license license:lgpl3+)))
-
-(define-public guile-veritas
-  (package
-    (name "guile-veritas")
-    (version "1.6.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/jjba23/veritas.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "1lb80y2dks68a2jlr5xix9m8pyqnzwiqiaynbl05p463xxhzs0v7"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"))
-    (native-inputs (list guile-3.0))
-    (propagated-inputs (list guile-fibers guile-json-4)) ;for versions >= 2.0.0
-    (home-page "https://github.com/jjba23/veritas")
-    (synopsis "Testing framework for Guile")
-    (description
-     "Veritas is a testing framework for Guile with an @acronym{EDSL,
-embedded domain specific language} to define test suites.  Emphasis is placed
-on legible, maintainable tests.  Veritas shuffles tests and runs them
-concurrently by default.")
-    (license license:lgpl3+)))
-
-;; Schema migrations, applied by `maak migrate' and `maak init-db'.
-;;
-;; The package is defined here rather than taken from the pinned Guix channel,
-;; whose `(gnu packages databases)' still carries an older mutastructura: the
-;; manifest is what pins the release this project migrates with, and the version
-;; is bumped in one place when a new one is wanted.  The build phases and the
-;; runtime inputs mirror mutastructura's own guix.scm, which is the definition
-;; the upstream tool builds and ships with.
-(define-public mutastructura
-  (package
-    (name "mutastructura")
-    (version "0.8.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/jjba23/mutastructura.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "10i6rxrpfxvcwbjrr4g84d8bmy4jc1cgy24hrwrl1jbhgda47gx5"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"
-      #:modules '((guix build guile-build-system)
-                  (guix build utils)
-                  (ice-9 match))
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-before 'build 'install-program-files
-            (lambda _
-              (let* ((bin (string-append #$output "/bin"))
-                     (share (string-append #$output "/share")))
-                (copy-recursively "resources"
-                                  (string-append share "/resources"))
-                (install-file "scripts/mutastructura" bin)
-                (chmod (string-append bin "/mutastructura") #o755))))
-          (add-after 'unpack 'fix-paths
-            (lambda* (#:key inputs #:allow-other-keys)
-              (for-each (match-lambda
-                          ((pattern program format-string)
-                           (substitute* "scripts/mutastructura"
-                             ((pattern)
-                              (format #f format-string
-                                      (search-input-file inputs
-                                                         (string-append "bin/"
-                                                          program)))))))
-                        '(("readlink -f " "readlink" "~s -f ")
-                          ("realpath " "realpath" "~s ")
-                          ("dirname " "dirname" "~s ")
-                          ("getopt " "getopt" "~s ")
-                          ("exec guile " "guile" "exec ~s "))))))))
-    (propagated-inputs (list guile-dbi guile-dbd-mysql guile-dbd-sqlite3
-                             guile-dbd-postgresql guile-gcrypt))
-    (inputs (list guile-3.0 bash-minimal coreutils util-linux))
-    (home-page "https://codeberg.org/jjba23/mutastructura")
-    (synopsis "Relational database schema migrations powered by Guile Scheme")
-    (description
-     "Mutastructura provides a familiar, declarative and transactional
-approach to managing database states.  It exposes a user-friendly
-@acronym{CLI, command-line interface} and has support for PostgreSQL, MySQL, and SQLite.
-It also exposes library functions and can be imported and used directly from other Guile code.
-
-Features include executing migrations transactionally and computing SHA256
-checksums to track schema evolution in a @code{migrations_history} table.")
-    (license license:agpl3+)))
-
-;; The stylesheet this project is set in is generated and pruned by Olive CSS,
-;; so its library is a build input: `maak olive-css' runs the pruner from
-;; `resources/olive-css/prune.scm'.  The package is defined here rather than
-;; taken from the pinned channel, whose guile-olive-css is 2.0.12: that release
-;; cannot read this project's classes, which are the quoted lists `mk-class'
-;; takes, and the `scheme' mode that reads them arrived in 2.3.0.
-(define-public guile-olive-css
-  (package
-    (name "guile-olive-css")
-    (version "2.3.0")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/jjba23/olive-css.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "04lcr0lgf2nyfgfffahjsq597g3z5gpph724380b3hyf45bmls0s"))))
-    (build-system guile-build-system)
-    (arguments
-     (list
-      #:source-directory "src"
-      #:phases
-      #~(modify-phases %standard-phases
-          (add-before 'build 'install-resources
-            (lambda _
-              (copy-recursively
-               "resources"
-               (string-append #$output "/share/olive-css/resources")))))))
-    (native-inputs (list guile-3.0))
-    (home-page "https://github.com/jjba23/olive-css")
-    (synopsis "Utility-class CSS framework written in Guile Scheme")
-    (description
-     "Olive CSS generates a utility-class stylesheet from S-expressions.  Every
-declaration is a Scheme value rather than a string, the stylesheet is produced
-by the library, and the tree shaker keeps only the rules whose classes appear
-in a directory of sources.  Prebuilt stylesheets for the jointhefreeworld
-projects are installed under share/olive-css/resources/css.")
-    (license license:expat)))
 
 ;; Artanis runs from the tip of upstream's master branch rather than from the
 ;; 1.3.0 release the pinned channel carries.  The commit below is the pin; bump
@@ -436,6 +192,9 @@ more.")
                           ;; its log; wall time is measured without it.
                           (specification->package "time")
                           guile-3.0-latest
+                          ;; Scriba is the channel's, like the rest of the
+                          ;; collection: its 1.2.1 is what carries
+                          ;; `(scriba artanis)', the adapter `ENTRY' installs.
                           guile-scriba
                           guile-ares-rs
                           artanis
@@ -451,9 +210,8 @@ more.")
                           guile-bewaking
                           guile-veritas
                           ;; The reference `maak docs' generates is written by
-                          ;; guile-dokgen, which comes from the
-                          ;; jointhefreeworld channel rather than from Guix.
-                          (specification->package "guile-dokgen")
+                          ;; guile-dokgen, which is the channel's too.
+                          guile-dokgen
                           (specification->package "texinfo")
                           watchexec
                           guile-curl
