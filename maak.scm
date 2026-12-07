@@ -12,7 +12,7 @@
             i18n-extract* i18n-init* i18n-init-en i18n-init-es i18n-init-nl 
             i18n-merge i18n-merge* i18n-new-template i18n-update-template 
             import-production-database import-production-env init-db js js-check
-            kill-server local-login migrate olive-css production-server 
+            kill-server local-login migrate migrate-check olive-css production-server 
             prune-old-runs prune-tag-clones repl server slurp source-check 
             sweep-artifacts test web-font-faces version version-check 
             sync-version release)
@@ -605,8 +605,37 @@ not in it and records each one with a SHA256 of its file, all inside a single
 transaction.  That is what makes this safe to run at any time, and it is also
 the way to bring a database that one deployment made up to what the source in
 front of it expects.  Mutastructura is the only thing that applies migrations;
-no task reads the SQL files and hands them to sqlite3 itself."
+no task reads the SQL files and hands them to sqlite3 itself.
+
+`--out-of-order' is asked for because a migration this checkout ships is always
+one a deployment that has not run it does not have yet, and a ledger written by
+an older mutastructura can hold a name that sorts above ours -- its own init
+script, `mutastructura-init.sql', which 0.9 no longer ships.  Without the flag
+that stale name makes every later migration look older than what was applied and
+holds it back, which is the one case where the order on disk is not the order a
+deployment needs: see
+`2026-12-07_18:00:00_forget_the_stale_mutastructura_init_ledger_row.sql', the
+migration that removes it."
   (time-machine-manifest-shell (list "mutastructura"
+                                     "--database" "sqlite3"
+                                     "--connection" (shell-quote (deployment-db))
+                                     "--migrations" (shell-quote migrations-dir)
+                                     "--out-of-order")
+                               #:verbose? #t))
+
+(define (migrate-check)
+  "Report whether the SQL migrations and the database agree, and fail if not.
+
+Mutastructura's `validate' reads the ledger and the migration files and exits
+non-zero when they disagree: a file that changed after it was applied, a row
+whose file has gone, or a migration that never ran.  `maak migrate' prints the
+same plan and applies what is pending; this task writes nothing and is the one a
+pipeline runs, because a deployment that has drifted should stop a release rather
+than be fixed by one.
+
+It reads the same database and the same directory `maak migrate' does."
+  (time-machine-manifest-shell (list "mutastructura"
+                                     "validate"
                                      "--database" "sqlite3"
                                      "--connection" (shell-quote (deployment-db))
                                      "--migrations" (shell-quote migrations-dir))

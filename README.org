@@ -1103,7 +1103,17 @@ maak migrate
 
 Both tasks act on ~byggsteg.db~ in the directory they are run from, which is the file a server started there uses (it is what ~db.name~ in ~conf/artanis.conf~ and ~conf/production.conf~ says). A deployment that keeps its database elsewhere names it in ~BYGGSTEG_DB~ -- ~BYGGSTEG_DB=/etc/byggsteg/byggsteg.db maak migrate~ -- and the server is pointed at it through its own ~db.name~.
 
-Both tasks run mutastructura, so an operator never assembles the command by hand: ~maak migrate~ is the whole of it.
+A third task asks whether the two still agree, and writes nothing:
+
+#+begin_src sh
+maak migrate-check
+#+end_src
+
+That is mutastructura's ~validate~: it exits non-zero when a migration file changed after it was applied, when a row of the ledger names a file that has gone, or when something never ran. It is the one a pipeline runs, because a deployment that has drifted should stop a release rather than be fixed by one.
+
+A ledger written by mutastructura 0.8 holds one such row -- ~mutastructura-init.sql~, the tool's own init script, which 0.9 applies itself and no longer ships -- and it is why ~maak migrate~ runs with ~--out-of-order~. That row's name sorts above every migration this project adds, so without the flag mutastructura would read each new migration as older than what the database has and hold it back for ever. The row is forgotten by ~2026-12-07_18:00:00_forget_the_stale_mutastructura_init_ledger_row.sql~, one migration that runs once and leaves the ledger agreeing with the files; after it, ~maak migrate-check~ passes.
+
+All three tasks run mutastructura, so an operator never assembles the command by hand: ~maak migrate~ is the whole of it.
 
 The text columns -- a run's title, the Lisp it runs, a log's output -- hold the text as it was written, and a page escapes it on its way into the HTML. Older releases escaped it on its way into the database instead; ~2026-11-15_12:00:00_unescape_html_entities.sql~ unescapes what they wrote, so ~maak migrate~ is also the whole of upgrading a deployment.
 
@@ -1140,6 +1150,70 @@ maak production-server
 which is ~art work -c conf/production.conf~ inside the project's Guix shell. Either way the server listens on the port ~conf/*.conf~ names (~50002~) and the queue worker starts with it, three seconds later.
 
 If you are hosting this for production, run Byggsteg as a Shepherd service so that it is restarted when it stops and started when the machine boots.
+
+------------------
+
+** The server's log
+
+Artanis writes its own lines through whatever logger the application installs, and byggsteg installs Scriba's: ~ENTRY~ sets ~(current-logger (server-logger))~ before the server starts, and notes every request as it arrives so that the lines written while it is served can name it. The access line of a response, a warning from the rate limiter and a websocket event therefore arrive as Scriba records -- one line each, at the severity the status deserves, with the request's fields as context. A 2xx or 3xx response is ~INFO~, a 4xx is ~WARNING~ and a 5xx is ~ERROR~:
+
+#+begin_example
+[INFO] [2026-12-07 17:21:06 CET] GET /jobs -> 200 text/html [method=GET] [path=/jobs] [status=200] [mime=text/html] [span-id=9f2c41d0b7e6a538] [request-id=4bf92f3577b34da6a3ce929d0e0e4736] [trace-id=4bf92f3577b34da6a3ce929d0e0e4736]
+[WARNING] [2026-12-07 17:21:06 CET] GET /nope -> 404 text/html [method=GET] [path=/nope] [status=404] [mime=text/html] [span-id=0b1e7a44c9d3f201] [request-id=0b1e7a44c9d3f201] [trace-id=0b1e7a44c9d3f201]
+[ERROR] [2026-12-07 17:21:06 CET] POST /api/v2/runs -> 500 text/html [method=POST] [path=/api/v2/runs] [status=500] [mime=text/html] [span-id=77aa10c4e29b6f38] [request-id=77aa10c4e29b6f38] [trace-id=77aa10c4e29b6f38]
+#+end_example
+
+*** One request, one id
+
+Every request is named, and the name is the same in the access line and in every line byggsteg writes while serving it. It is the ~x-request-id~ header when something in front of the deployment set one -- a proxy that names its own requests has the last word, because the id it wrote is the one its log and a support ticket carry -- and otherwise it is the trace id this process opened for the request. So there is always one word to grep: ~request-id=~ and everything that happened to that request, in order.
+
+The id a request was served under is on its error page too, as the last line of the console trace, so a reader who meets a 500 can quote it without reading a log first:
+
+#+begin_example
+$ byggsteg --status 500
+[err] HTTP 500: internal server error
+[hint] the trace is in the server's log: quote the request id below
+[req] 77aa10c4e29b6f38
+$
+#+end_example
+
+*** One request, one trace
+
+The ids above are W3C [[https://www.w3.org/TR/trace-context/][Trace Context]], the same ~traceparent~ header every tracing system speaks. A request that arrives with one keeps its trace: the trace id and the caller's span are kept, and this process opens a span of its own below it, which is what ~trace-id~, ~parent-id~ and ~span-id~ on the line are. A request that arrives without one opens a root trace of its own, so an untraced deployment still has one id per request rather than none. A ~traceparent~ this process cannot read is not an error: the request is served, and named by a trace of its own.
+
+A service that calls another hands the trace on with ~(request-traceparent)~ from ~(byggsteg log)~, and a job that a request queued is logged under the request's ids, so the run is found from the line that asked for it.
+
+*** Lines byggsteg writes
+
+The framework's lines arrive at the seam on their own; byggsteg's go through ~(byggsteg log)~ -- ~log-info!~, ~log-warning!~, ~log-error!~ and the rest of the seven levels -- which is what adds the request to them. The database layer's debug lines and everything the queue worker says about a run go the same way, so a line is one of:
+
+#+begin_example
+[INFO] [2026-12-07 17:21:06 CET] queued byggsteg-4bf92f3577b3 [request-id=4bf92f3577b34da6a3ce929d0e0e4736] [method=POST] [path=/api/v2/jobs] [trace-id=4bf92f3577b34da6a3ce929d0e0e4736] [span-id=9f2c41d0b7e6a538] [job-id=8d1f...] [log-id=b3cc...]
+[SUCCESS] [2026-12-07 17:22:41 CET] the job finished: byggsteg-4bf92f3577b3 [job-id=8d1f...] [log-id=b3cc...]
+#+end_example
+
+The worker serves no request, so its lines carry no ~request-id~: they carry the ~job-id~ and ~log-id~ of the run they are about, which is what joins them to the line the request that queued the run wrote.
+
+*** Where the lines go
+
+The adapter follows Scriba's own seam rather than a logger of its own, so the ~SCRIBA_*~ variables the process was started with decide how and where its lines go, exactly as they do for the lines the SQLite layer writes:
+
+| ~SCRIBA_LOGGER~    | ~console~ (the default), ~color-console~, ~json~, ~file~ (which needs ~SCRIBA_FILE_PATH~) or ~syslog~.                     |
+| ~SCRIBA_LOG_LEVEL~ | ~info~ (the default). A deployment at ~warning~ keeps the 4xx and 5xx access lines of a busy server and writes no 2xx one. |
+| ~SCRIBA_OUT_PORT~  | ~stdout~ (the default) or ~stderr~: name the one your service manager reads.                                               |
+|--------------------+----------------------------------------------------------------------------------------------------------------------------|
+
+So a deployment that ships its lines somewhere else says so where it starts the server:
+
+#+begin_src sh
+SCRIBA_LOGGER=json SCRIBA_LOG_LEVEL=warning SCRIBA_OUT_PORT=stderr maak production-server
+#+end_src
+
+Scriba's own manual documents the rest of the variables, the layouts and the backends; byggsteg names none of them in its code, which is what lets the environment choose. A logger set with ~set-current-logger!~ -- by a ~SIGHUP~ handler that moves a running deployment to another level, say -- is the one the next line uses, because the seam is read per line rather than captured once.
+
+Not every line artanis writes takes that road: the ~[Client]~ note it prints for a request, and the ~[EXCEPTION]~, ~[WARN]~ and ~[REASON]~ blocks of its exception handler, go straight to its ports. They are the framework saying it is about to do something drastic, and they keep the framework's own shape.
+
+The address in an access line is the socket's peer. If you put a proxy in front and turn on ~server.nginx~, every line names the proxy instead; point the adapter's ~#:client~ at the header that proxy sets (Scriba's integration guide has the procedure), or leave ~server.nginx~ off.
 
 ------------------
 
