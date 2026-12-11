@@ -1,8 +1,8 @@
 ;;; byggsteg - the CI/CD orchestrator written in Guile Scheme
 
 ;; SPDX-License-Identifier: MIT
-;; Copyright © Josep Bigorra known as "jjba23" <jjbigorra@gmail.com>
-;; Copyright © Mu Lei known as "NalaGinrut" <NalaGinrut@gmail.com>
+;; Copyright ?? Josep Bigorra known as "jjba23" <jjbigorra@gmail.com>
+;; Copyright ?? Mu Lei known as "NalaGinrut" <NalaGinrut@gmail.com>
 
 ;;; Commentary:
 ;;
@@ -33,7 +33,7 @@
                             byggsteg-version-string print-version))
 
 (define byggsteg-version
-  "1.35.0")
+  "1.35.1")
 
 (define byggsteg-homepage
   "https://codeberg.org/jjba23/byggsteg")
