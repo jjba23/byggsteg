@@ -160,13 +160,8 @@ that it could not do it -- on the page it lands the reader on."
       #:i18n '(cookie "lang")
       (lambda (rc)
         (let* ((G_ (:i18n rc))
-               (existing-token (if (:cookies-value rc "x-bewaking-byggsteg")
-                                   (decrypt-token #:token (:cookies-value rc
-                                                           "x-bewaking-byggsteg")
-                                                  #:encryption-key
-                                                  encryption-key
-                                                  #:signing-key signing-key)
-                                   #f))
+               (existing-token (session-payload (:cookies-value rc
+                                                               "x-bewaking-byggsteg")))
                (body (if (not (rc-body rc)) #f
                          (alist-from-url-encoded-body (rc-body rc))))
                (email (if (not body) #f
@@ -363,14 +358,7 @@ that it could not do it -- on the page it lands the reader on."
       #:i18n '(cookie "lang")
       (lambda (rc)
         (define (do-new-user)
-          (let* ((existing-token (if (:cookies-value rc "x-bewaking-byggsteg")
-                                     (decrypt-token #:token (:cookies-value rc
-                                                             "x-bewaking-byggsteg")
-                                                    #:encryption-key
-                                                    encryption-key
-                                                    #:signing-key signing-key)
-                                     #f))
-                 (body (alist-from-url-encoded-body (rc-body rc)))
+          (let* ((body (alist-from-url-encoded-body (rc-body rc)))
                  (username (assoc-ref body "username"))
                  (email (assoc-ref body "email"))
                  (permissions (filter (lambda (p)

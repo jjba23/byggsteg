@@ -40,14 +40,15 @@
 
 (define-module (byggsteg env))
 
-;; The two keys bewaking encrypts and signs tokens with.  Any string
-;; would do for a test; these are UUID-shaped so that a reading which
-;; prints one looks like the key it stands in for.
+;; The two keys bewaking encrypts and signs tokens with.  The BWK5 envelope
+;; takes at least 32 random bytes for each, and refuses one key used for both
+;; layers, so these are 32 bytes written as hex -- nobody's, and exactly the
+;; shape a deployment's env.scm is asked for.
 (define-public encryption-key
-  "00000000-0000-4000-8000-000000000001")
+  "0000000000000000000000000000000000000000000000000000000000000001")
 
 (define-public signing-key
-  "00000000-0000-4000-8000-000000000002")
+  "0000000000000000000000000000000000000000000000000000000000000002")
 
 ;; Pingwing, the mail service a deployment may use for invitations and
 ;; password resets.  A test never sends anything: the address is one the

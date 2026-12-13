@@ -833,6 +833,13 @@ that one reads this one the same way.  An address this deployment does not know
 and a password that does not match are one answer rather than two: nothing in it
 says which addresses are accounts.
 
+The token is a BWK5 envelope -- ~BWK5.<key-id>.<created-at>.<expires-at>.<body>~,
+sealed twice under the deployment's two keys -- which is what
+[[https://codeberg.org/jjba23/bewaking][bewaking]] 3 writes, and the format this
+deployment opens.  A deployment moving to this release from one before 1.36
+therefore signs its readers in again: the BWK3 tokens the older writer shipped
+are not opened, and the sign-in page is where a session ends.
+
 Every call that needs a token sends it in that header:
 
 #+begin_src sh
@@ -1004,12 +1011,13 @@ git clone https://codeberg.org/jjba23/byggsteg
 cd byggsteg
 
 # 2. the keys byggsteg signs and encrypts its sessions with.  Change them:
-#    anyone who knows them can mint a token.  Pingwing is optional and can wait
-#    (see "Writing env.scm" and "Sending mail (Pingwing)").
+#    anyone who knows them can mint a token.  Each is at least 32 random bytes
+#    (`openssl rand -hex 32') and the two must differ.  Pingwing is optional and
+#    can wait (see "Writing env.scm" and "Sending mail (Pingwing)").
 cat > env.scm <<'EOF'
 (define-module (byggsteg env))
-(define-public encryption-key "change-me-a2ebe4c5-4a78-4490-af83-cfb05a285bf9")
-(define-public signing-key "change-me-8d3a5bcc-973e-4f80-aa3d-33be33d6631c")
+(define-public encryption-key "change-me-3f0a9c1d7e2b48a5c6d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d")
+(define-public signing-key "change-me-9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c")
 (define-public pingwing-url "my-pingwing-host")
 (define-public pingwing-basic-auth-user "my-user")
 (define-public pingwing-basic-auth-password "my-password")
@@ -1060,11 +1068,13 @@ For running byggsteg yourself, you'll need to define and load a module called ~(
 (define-module (byggsteg env))
 
 ;; The two keys byggsteg encrypts and signs its session tokens with.  Change
-;; them: anyone who knows them can mint a token.  Each is any string; a UUID or
-;; the output of `openssl rand -hex 32' is a fine one.
-(define-public encryption-key "a2ebe4c5-4a78-4490-af83-cfb05a285bf9")
+;; them: anyone who knows them can mint a token.  Each has to be at least 32
+;; random bytes -- the output of `openssl rand -hex 32' is a fine one -- and
+;; the two must differ, because one secret for both layers is one secret to
+;; steal.
+(define-public encryption-key "3f0a9c1d7e2b48a5c6d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d")
 
-(define-public signing-key "8d3a5bcc-973e-4f80-aa3d-33be33d6631c")
+(define-public signing-key "9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c")
 
 ;; Pingwing, for the mails byggsteg sends (password resets, and the invitation
 ;; a user made at /users/new receives).  A deployment without it can run jobs
