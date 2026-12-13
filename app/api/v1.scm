@@ -12,6 +12,9 @@
         (uuid generate)
         (ice-9 textual-ports)
         (kracht prelude)
+        ;; The permissions column is read as data, by the one reader the pages
+        ;; and the API share (`permissions-of-column').
+        (byggsteg permissions)
         (byggsteg job pipeline)
         (byggsteg job queue)
         (byggsteg base64)
@@ -131,8 +134,9 @@
                                             (assq-ref u
                                                       'username))
                                       (permissions unquote
-                                                   (eval-string (assq-ref u
-                                                                          'permissions))))))
+                                                   (permissions-of-column
+                                                    (assq-ref u
+                                                              'permissions))))))
                (t (generate-token #:encryption-key encryption-key
                                   #:signing-key signing-key
                                   #:get-owner-details get-owner-details)))

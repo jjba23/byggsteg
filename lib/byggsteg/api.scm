@@ -62,6 +62,10 @@
   #:use-module (ice-9 format)
   #:use-module (ice-9 string-fun)
   #:use-module (srfi srfi-1)
+  ;; The permissions column is read and written in one place, `(byggsteg
+  ;; permissions)', and this module hands its reader on rather than keeping a
+  ;; second reading of it.
+  #:re-export (permissions-of-column)
   #:export (api-base api-json
                      api-no-content
                      api-problem
@@ -91,7 +95,6 @@
                      profile-json
                      user-json
                      account-json
-                     permissions-of-column
                      session-json
                      search-json
                      activity-json
@@ -671,29 +674,6 @@ its public address."
                     'null))))
 
 ;;; ====== An account ======
-
-(define (permissions-of-column value)
-  "The permissions an account's column holds, as the symbols they name.
-
-The column holds the list as Scheme source -- that is what a sign-in reads back
-out of it to put in a token -- so it is read the way a sign-in reads it.  What
-comes out is filtered against the vocabulary of the ACL, so a row that was
-written by hand, or written before a permission was renamed, reads as the
-permissions it really names and no others: an account whose row carries
-something that is not a permission is not thereby an account that holds it."
-  (if (or (not (string? value))
-          (string-null? value))
-      '()
-      (let ((read (catch #t
-                         (lambda ()
-                           (eval-string value))
-                         (lambda (key . args)
-                           '()))))
-        (filter (lambda (permission)
-                  (and (symbol? permission)
-                       (member permission all-permissions)))
-                (if (list? read) read
-                    '())))))
 
 (define (user-json user)
   "The account row USER as this API reads it.

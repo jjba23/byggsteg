@@ -12,6 +12,9 @@
         (web uri)
         (byggsteg auth)
         (ice-9 string-fun)
+        ;; The permissions column is read as data, by the one reader the pages
+        ;; and the API share (`permissions-of-column').
+        (byggsteg permissions)
         (byggsteg domain user)
         (byggsteg sqlite user)
         (bewaking bewaking)
@@ -48,8 +51,9 @@
                                             (assq-ref u
                                                       'username))
                                       (permissions unquote
-                                                   (eval-string (assq-ref u
-                                                                          'permissions))))))
+                                                   (permissions-of-column
+                                                    (assq-ref u
+                                                              'permissions))))))
                (t (generate-token #:encryption-key encryption-key
                                   #:signing-key signing-key
                                   #:get-owner-details get-owner-details)))

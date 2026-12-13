@@ -19,6 +19,7 @@
 (define-module (veritas unit user-bootstrap-spec)
   #:use-module (veritas veritas)
   #:use-module (byggsteg user-bootstrap)
+  #:use-module (byggsteg permissions)
   #:use-module (byggsteg domain user)
   #:use-module (byggsteg sqlite user)
   #:use-module (byggsteg sqlite util)
@@ -96,12 +97,12 @@
   (get-user-by-email user-repo email))
 
 (define (permissions-of email)
-  "The permissions of the account with EMAIL, as a sign-in reads them.
+  "The permissions of the account with EMAIL, read as a sign-in reads them.
 
-A sign-in takes the column and hands it to `eval-string', because that is what
-the column holds: the list written as Scheme source."
-  (eval-string (assq-ref (row-of email)
-                         'permissions)))
+A sign-in takes the column and hands it to `permissions-of-column', which reads
+it as data: the list is what the column holds, and reading it runs nothing."
+  (permissions-of-column (assq-ref (row-of email)
+                                   'permissions)))
 
 (define (password-matches? email typed)
   "Whether TYPED is the password of the account with EMAIL, read the way a

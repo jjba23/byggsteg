@@ -21,7 +21,6 @@
   #:use-module (byggsteg domain user)
   #:use-module (byggsteg permissions)
   #:use-module (uuid generate)
-  #:use-module (ice-9 format)
   #:use-module (artanis security nss)
   ;; `all-permissions' is imported rather than exported: in a declarative module
   ;; an exported name is a binding of its own, so re-exporting an import would
@@ -52,9 +51,9 @@ it, so the same password is a different value in every account."
                    (email unquote email)
                    (password unquote hashed)
                    (salt unquote salt)
-                   ;; The column holds the list as Scheme source, because that
-                   ;; is what a sign-in reads back out of it to put in a token,
-                   ;; so what is written here is what the user-management form
-                   ;; writes: the same value either way.
+                   ;; The column holds the list as Scheme data, and one writer
+                   ;; makes it (`permissions->column'), so what is written here
+                   ;; is what the user-management form writes and what a
+                   ;; sign-in reads back.
                    (permissions unquote
-                                (format #f "`~s" permissions)))) id))
+                                (permissions->column permissions)))) id))

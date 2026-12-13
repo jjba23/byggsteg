@@ -135,14 +135,6 @@ rows and guards it the same way."
             (not (member (string->symbol name) all-permissions)))
           (or names '())))
 
-(define (permissions-json names)
-  "NAMES -- permissions as a client writes them -- as a column holds them.
-
-The column holds the list as Scheme source, which is what a sign-in reads out of
-it to put in a token, so what is written is what the user-management form writes
-(`format #f \"`~s\"')."
-  (format #f "`~s" (map string->symbol names)))
-
 (define (run-answer job logs)
   "JOB, the run the answer is about, with LOGS its log rows and what it collected.
 A run is read whole: the row itself, the Lisp it was asked to run, the logs its
@@ -695,7 +687,7 @@ output went into, and the tarballs it collected."
                                                 (password . "")
                                                 (salt . "")
                                                 (permissions unquote
-                                                             (permissions-json
+                                                             (permissions->column
                                                               (if wanted
                                                                   wanted
                                                                   (map symbol->string
@@ -765,7 +757,7 @@ output went into, and the tarballs it collected."
                                                       '())
                                                   (if wanted
                                                       `((permissions unquote
-                                                                     (permissions-json
+                                                                     (permissions->column
                                                                       wanted)))
                                                       '())))
                        (api-json rc 200
