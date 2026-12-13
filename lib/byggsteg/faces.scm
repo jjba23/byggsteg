@@ -660,21 +660,43 @@ z-10)' is what keeps a bar of glass under the reader's eye."
 (define control-icon-ink
   accent-ink)
 
+;;; A wrapper is handed its call site's arguments as one list, and a control may
+;;; be handed its content positionally (`(terminal-button "delete" #:type
+;;; 'submit)') as well as by keyword.  Guile's `apply' reads a keyword list from
+;;; its start, so a keyword the wrapper puts in front of a positional argument
+;;; makes that argument read as a keyword and the call fails -- which is what a
+;;; `terminal-button' with a label did, on the one page that drew one.  So the
+;;; positional arguments stay in front and the wrapper's defaults go after them.
+(define (arguments-split args)
+  "ARGS as two values: what comes before the first keyword, and the rest."
+  (let loop ((rest args) (positional '()))
+    (if (or (null? rest)
+            (keyword? (car rest)))
+        (values (reverse positional) rest)
+        (loop (cdr rest)
+              (cons (car rest) positional)))))
+
 (define (terminal-icon-button . args)
-  (apply icon-button
-         (append (list #:color control-ink
-                       #:icon-css control-icon-ink)
-                 args
-                 (list #:rounding '(rounded-none)
-                       #:family '(font-mono)))))
+  (call-with-values (lambda () (arguments-split args))
+    (lambda (positional keywords)
+      (apply icon-button
+             (append positional
+                     (list #:color control-ink
+                           #:icon-css control-icon-ink)
+                     keywords
+                     (list #:rounding '(rounded-none)
+                           #:family '(font-mono)))))))
 (export terminal-icon-button)
 
 (define (terminal-button . args)
-  (apply button
-         (append (list #:color control-ink)
-                 args
-                 (list #:rounding '(rounded-none)
-                       #:family '(font-mono)))))
+  (call-with-values (lambda () (arguments-split args))
+    (lambda (positional keywords)
+      (apply button
+             (append positional
+                     (list #:color control-ink)
+                     keywords
+                     (list #:rounding '(rounded-none)
+                           #:family '(font-mono)))))))
 (export terminal-button)
 
 ;;; The primary action, when it is an icon and a word: the same fill the submit
