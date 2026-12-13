@@ -17,83 +17,71 @@
   #:use-module (ice-9 i18n)
   #:use-module (ice-9 textual-ports)
   #:use-module (ice-9 string-fun)
+  ;; `every' is what a session's permissions are compared with the account's.
+  #:use-module (srfi srfi-1)
   ;; The rules a password is read against travel to the meter as JSON.
   #:use-module (json)
   #:export (me-page users-page reset-password-page new-user-page
                     edit-user-page))
 
+;;; ====== A permission, drawn ======
+;;;
+;;; A permission is a name a reader acts on -- it is the word the ACL is made of
+;;; -- so it is drawn as the command token the console draws every other
+;;; identifier in (`terminal-code'), one token each, in a row that wraps.  The
+;;; two pages that show them used to print the column they are kept in: a Scheme
+;;; datum with a quasiquote in front of it, in front of the person who came to
+;;; change what an account may do.
+
+(define permission-row-classes
+  "flex flex-wrap items-center gap-x-1 gap-y-2")
+
+;; hygguile's `code' has no vertical padding on purpose -- an inline box's
+;; padding does not grow its line box -- so a row of tokens is laid out as a
+;; flex row, where each token gets a box of its own and `gap-y-2' keeps two rows
+;; of them from touching.  The same row the job types are listed in
+;; (`app/views/index.scm'), for the same reason.
+(define (permission-terms G_ permissions)
+  "PERMISSIONS, each drawn as the term it is, or the word for holding none."
+  `(div (@ (class ,permission-row-classes))
+        ,@(if (null? permissions)
+              (list (em (G_ "none")
+                        #:color muted-ink))
+              (map terminal-code
+                   (map symbol->string permissions)))))
+
+(define (same-permissions? account session)
+  "Whether ACCOUNT and SESSION name the same permissions, in whatever order.
+
+A session carries the permissions it was signed in with and the account's column
+carries the ones it holds now; the two agree when they name the same set, which
+the order they are written in does not change."
+  (and (= (length account)
+          (length session))
+       (every (lambda (permission)
+                (memq permission session))
+              account)))
+
+;;; ====== The account a reader is signed in as ======
+;;;
+;;; The page says who the account is and what it may do, and then only the one
+;;; thing that is its business to act on: the session, when it was signed in with
+;;; something other than what the account holds now.  The tip that a session can
+;;; be stale used to be shown to everyone, including the reader who had just
+;;; signed in; it is worth saying when it is true and worth nothing when it is
+;;; not.
+
 (define* (me-page G_
                   #:key is-logged-in token user)
-  
-  (let* ((user-details `((div (@ (class ,(mk-class '(py-4 px-0 sm:py-6
-                                                          max-w-prose))))
-                              ,(terminal-heading (format #f "~a &lt;~a&gt;"
-                                                         (text-from-db
-                                                          (assq-ref user
-                                                                    'username))
-                                                         (text-from-db
-                                                          (assq-ref user
-                                                                    'email)))
-                                                 #:tag 'h3
-                                                 #:size '(text-xl))
-                              (div (@ (class ,(mk-class '(flex flex-row
-                                                               flex-wrap
-                                                               gap-2
-                                                               items-center
-                                                               justify-start
-                                                               my-4))))
-                                   ,(em (G_ "my unique id:")
-                                        #:color prose-ink)
-                                   ,(mono (assq-ref user
-                                                    'id)
-                                          #:color prose-ink
-                                          #:size '(text-sm)))
-                              (div (@ (class ,(mk-class '(flex flex-row
-                                                               flex-wrap
-                                                               gap-2
-                                                               items-center
-                                                               justify-start
-                                                               my-4))))
-                                   ,(em (G_ "my permissions (in database):")
-                                        #:color prose-ink)
-                                   ,(terminal-pre (assq-ref user
-                                                            'permissions)
-                                                  #:size '(text-sm)))
-                              (div (@ (class ,(mk-class '(flex flex-row
-                                                               flex-wrap
-                                                               gap-2
-                                                               items-center
-                                                               justify-start
-                                                               my-4))))
-                                   ,(em (G_
-                                         "current session permissions (in token):")
-                                        #:color prose-ink)
-                                   ,(terminal-pre (format #f "~s"
-                                                          (assq-ref token
-                                                                    'owner-permissions))
-                                                  #:size '(text-sm)))
-                              (div (@ (class ,(mk-class '(max-w-prose))))
-                                   ;; Every line of this page that hygguile's own
-                                   ;; typography would draw in its grey -- its
-                                   ;; `em' is `dark:text-stone-500' and its `p'
-                                   ;; `dark:text-stone-300', near-whites beside
-                                   ;; the phosphor screen -- is read in the
-                                   ;; console's ink instead (`prose-ink',
-                                   ;; `(byggsteg faces)').
-                                   ,(em (G_
-                                         "tip: if your session permissions don't match the DB consider logging out and logging in again")
-                                        #:color prose-ink)))))
-         (has-modify-permissions (member 'byggsteg:modify-permissions
-                                         (assq-ref token
-                                                   'owner-permissions)))
-         (session-duration `((div (@ (class ,(mk-class '(py-4 px-0 sm:py-6))))
-                                  ,(em (format #f "~a: ~a"
-                                               (G_ "logged in until")
-                                               (strftime "%c"
-                                                         (localtime (assq-ref
-                                                                     token
-                                                                     'token-expires-at))))
-                                      #:color prose-ink)))))
+  (let* ((account (permissions-of-column (assq-ref user
+                                                   'permissions)))
+         (session (or (assq-ref token
+                                'owner-permissions)
+                      '()))
+         (may-manage? (and (member 'byggsteg:modify-permissions
+                                   session) #t))
+         (expires (assq-ref token
+                            'token-expires-at)))
     (html-template G_
                    #:title (format #f "byggsteg - ~a"
                                    (G_ "me"))
@@ -103,22 +91,67 @@
                    #:robots "noindex, nofollow"
                    #:is-logged-in is-logged-in
                    #:body `((div (@ (class ,(page-body-class)))
-                                 (div (@ (class ,(mk-class '(flex flex-col
-                                                                  gap-6))))
-                                      ,user-details
-                                      ,session-duration)
+                                 ,@(terminal-panel
+                                    (append
+                                     (list
+                                      (terminal-heading (format #f "~a <~a>"
+                                                                (text-from-db
+                                                                 (assq-ref user
+                                                                           'username))
+                                                                (text-from-db
+                                                                 (assq-ref user
+                                                                           'email)))
+                                                        #:tag 'h3
+                                                        #:size '(text-xl))
+                                      (dl (list
+                                           (dt (G_ "my unique id:")
+                                               #:color muted-ink)
+                                           (dd (terminal-code (assq-ref user
+                                                                        'id))
+                                               #:color prose-ink
+                                               #:dd-classes '(py-2 px-2 font-mono))
+                                           (dt (G_ "my permissions:")
+                                               #:color muted-ink)
+                                           (dd (permission-terms G_ account)
+                                               #:color prose-ink
+                                               #:dd-classes '(py-2 px-2 font-mono))
+                                           (dt (G_ "logged in until:")
+                                               #:color muted-ink)
+                                           (dd (if expires
+                                                   (strftime "%c"
+                                                             (localtime expires))
+                                                   (G_ "unknown"))
+                                               #:color prose-ink
+                                               #:dd-classes '(py-2 px-2 font-mono)))
+                                          #:dl-classes '(flex flex-col gap-1 py-2)))
+                                     ;; A session holds the permissions it was
+                                     ;; signed in with, so one that was changed
+                                     ;; afterwards reads as its old self until it
+                                     ;; signs in again.  That is worth a sentence
+                                     ;; when it is true, and nothing more: it is
+                                     ;; not an error, and it fixes itself.
+                                     (if (same-permissions? account session)
+                                         '()
+                                         (list
+                                          `(p (@ (role "status")
+                                                 (class ,(mk-class '(max-w-prose))))
+                                              ,(em (G_
+                                                    "this session was signed in with different permissions than your account holds now; log out and log in again to pick them up")
+                                                   #:color prose-ink)))))
+                                    #:gap '(gap-4)
+                                    #:classes '(my-2 sm:my-4))
                                  (div (@ (class ,(mk-class '(py-2 flex
                                                                   flex-row
                                                                   flex-wrap
                                                                   gap-4
                                                                   sm:gap-6))))
-                                      ,(if has-modify-permissions
-                                           `((a (@ (href "/users/manage"))
-                                                ,(terminal-icon-button #:icon 'user-switch
-                                                                       #:content
-                                                                       (G_
-                                                                        "go to user management"))))
-                                           '())
+                                      ,@(if may-manage?
+                                            `((a (@ (href "/users/manage"))
+                                                  ,(terminal-icon-button #:icon 'user-switch
+                                                                         #:content
+                                                                         (G_
+                                                                          "go to user management"))))
+                                            '())
                                       (a (@ (href "/logout"))
                                          ,(terminal-icon-button #:icon 'sign-out
                                                                 #:content (G_
@@ -129,88 +162,95 @@
                                             ,(terminal-icon-button #:icon 'password
                                                                    #:type 'submit
                                                                    #:content (G_
-                                                                              "reset password")))
+                                                                              "reset password")))))))))
 
-                                      (a (@ (href "/login"))
-                                         ,(terminal-icon-button #:icon 'sign-in
-                                                                #:content (G_
-                                                                           "login")))
-
-                                      ))))))
-
-(define row-class
-  (mk-class '(flex flex-row gap-4)))
+;;; ====== The list of accounts ======
+;;;
+;;; An administrator's page of accounts: one card each, saying who the account
+;;; is, what it may do, and the two things that can be done to it.  The list used
+;;; to be a column of terms separated by rules, with the permissions column
+;;; printed under the word "permissions", and the question a delete asks named
+;;; the account by a `#f' -- the row was read by a string key it does not carry.
 
 (define* (render-user G_ u)
-  `((div (@ (class ,(mk-class '(flex flex-col gap-4))))
-         (div (@ (class ,(mk-class '(flex flex-col gap-2))))
-              ,(em (G_ "username")
-                   #:color prose-ink)
-              ,(p (text-from-db (assq-ref u
-                                          'username))
-                  #:color prose-ink
-                  #:size '(text-md)))
-
-         (div (@ (class ,(mk-class '(flex flex-col gap-2))))
-              ,(em (G_ "email")
-                   #:color prose-ink)
-              ,(p (text-from-db (assq-ref u
-                                          'email))
-                  #:color prose-ink
-                  #:size '(text-md)))
-         (div (@ (class ,(mk-class '(flex flex-col gap-2))))
-              ,(em (G_ "id")
-                   #:color prose-ink)
-              ,(mono (assq-ref u
-                               'id)
-                     #:color prose-ink
-                     #:size '(text-sm)))
-
-         (div (@ (class ,(mk-class '(flex flex-col gap-2))))
-              ,(em (G_ "permissions")
-                   #:color prose-ink)
-              ,(mono (assq-ref u
-                               'permissions)
-                     #:color prose-ink
-                     #:size '(text-sm)))
-         (div (@ (class ,(mk-class '(flex flex-row gap-3))))
-              (div (@ (class ,(mk-class '(flex flex-row gap-3 flex-wrap))))
-                   (form (@ (method POST)
-                            (action "/users/delete"))
-                         (input (@ (name id)
-                                   (value ,(assq-ref u
-                                                     'id))
-                                   (hidden "")))
-                         ,(terminal-button (G_ "delete")
-                                           #:on-click (format #f
-                                                       "return confirm('~a: ~a')"
-                                                       (assq-ref u "email")
-                                                       (G_
-                                                        "are you sure you want to delete this user?"))
-                                           #:type 'submit
-                                           ;; The red end of the palette, both
-                                           ;; themes of it: a filled button
-                                           ;; whose label clears the fill,
-                                           ;; which is the pair the primary
-                                           ;; action wears on the green ramp
-                                           ;; (`terminal-submit-button').  It
-                                           ;; hovered to the dark end of the
-                                           ;; *green* ramp before, which is not
-                                           ;; a red button's hover at all.
-                                           #:background '(bg-redwood-700
-                                                          dark:bg-redwood-300)
-                                           #:color '(text-stone-100
-                                                     dark:text-onyx-900)
-                                           #:hover-background '(hover:bg-redwood-900
-                                                                dark:hover:bg-redwood-100)))
-                   (a (@ (href ,(format #f "/users/edit/~a"
-                                        (assq-ref u
-                                                  'id))))
-                      ,(terminal-icon-button #:icon 'pencil
-                                             #:content (G_ "edit")))))
-
-         )
-    ,(hr)))
+  "Return U, an account row, as the card the list of accounts is made of."
+  (let* ((id (assq-ref u
+                       'id))
+         ;; The address is read twice: escaped for the text of the page
+         ;; (`text-from-db') and as it stands for the question a delete asks,
+         ;; whose own escaping is the JavaScript string's (`~s' below) and then
+         ;; the attribute's, which the serializer does.  Escaping it twice
+         ;; would put `&apos;' in front of the reader instead of the quote.
+         (address (assq-ref u
+                            'email))
+         (email (text-from-db address)))
+    `((div (@ (class ,(terminal-frame-class
+                       #:extra (append panel-body-classes
+                                       '(flex flex-col gap-4 my-2 sm:my-4)))))
+           (div (@ (class ,(mk-class '(flex flex-col sm:flex-row
+                                             sm:items-center
+                                             sm:justify-between gap-3))))
+                (div (@ (class ,(mk-class '(flex flex-col gap-1 min-w-0))))
+                     (h3 (@ (class ,(mk-class (append '(font-mono font-bold
+                                                                     text-lg)
+                                                      strong-ink))))
+                         ,(text-from-db (assq-ref u
+                                                  'username)))
+                     (a (@ (href ,(format #f "mailto:~a" email))
+                           (class ,link-face))
+                        ,email))
+                (div (@ (class ,(mk-class '(flex flex-row flex-wrap
+                                                  items-center gap-3))))
+                     (a (@ (href ,(format #f "/users/edit/~a" id)))
+                        ,(terminal-icon-button #:icon 'pencil
+                                               #:content (G_ "edit")))
+                     (form (@ (method POST)
+                              (action "/users/delete"))
+                           (input (@ (name id)
+                                     (value ,id)
+                                     (hidden "")))
+                           ,(terminal-button (G_ "delete")
+                                             ;; `~s' writes a double-quoted
+                                             ;; string with its quotes and
+                                             ;; backslashes escaped, which is
+                                             ;; both a Scheme literal and a
+                                             ;; JavaScript one: an address a
+                                             ;; deployment stores is data, and
+                                             ;; a single quote in it must not
+                                             ;; be able to end the question a
+                                             ;; browser is asked.
+                                             #:on-click (format #f
+                                                                "return confirm(~s)"
+                                                                (format #f
+                                                                        "~a: ~a"
+                                                                        address
+                                                                        (G_
+                                                                         "are you sure you want to delete this user?")))
+                                             #:type 'submit
+                                             ;; The red end of the palette, both
+                                             ;; themes of it: a filled button
+                                             ;; whose label clears the fill,
+                                             ;; which is the pair the primary
+                                             ;; action wears on the green ramp.
+                                             #:background '(bg-redwood-700
+                                                            dark:bg-redwood-300)
+                                             #:color '(text-stone-100
+                                                       dark:text-onyx-900)
+                                             #:hover-background '(hover:bg-redwood-900
+                                                                  dark:hover:bg-redwood-100)))))
+           ,(dl (list (dt (G_ "id")
+                          #:color muted-ink)
+                      (dd (terminal-code id)
+                          #:color prose-ink
+                          #:dd-classes '(py-2 px-2 font-mono))
+                      (dt (G_ "permissions")
+                          #:color muted-ink)
+                      (dd (permission-terms G_
+                                            (permissions-of-column (assq-ref u
+                                                                             'permissions)))
+                          #:color prose-ink
+                          #:dd-classes '(py-2 px-2 font-mono)))
+                #:dl-classes '(flex flex-col gap-1))))))
 
 (define* (users-page G_
                      #:key users)
@@ -223,20 +263,37 @@
                  #:body `((div (@ (class ,(page-body-class)))
                                ,(terminal-heading (G_ "User management")
                                                   #:tag 'h2)
-                               (div (@ (class ,(mk-class '(my-2))))
-                                    (a (@ (href "/users/new"))
-                                       ,(terminal-icon-button #:icon 'user-plus
-                                                              #:content (G_
-                                                                         "new user"))))
-                               (div (@ (class ,(terminal-frame-class #:extra (append
-                                                                              panel-body-classes
-                                                                              '
-                                                                              (flex
-                                                                               flex-col
-                                                                               gap-4
-                                                                               my-4
-                                                                               sm:my-6)))))
-                                    ,(map (lambda (u)
+                               (div (@ (class ,(mk-class '(flex flex-row
+                                                                  flex-wrap
+                                                                  items-center
+                                                                  justify-between
+                                                                  gap-4 my-2))))
+                                    (em (format #f "~a: ~a"
+                                                (G_ "accounts")
+                                                (length users))
+                                        #:color prose-ink)
+                                    (div (@ (class ,(mk-class '(flex flex-row
+                                                                      flex-wrap
+                                                                      items-center
+                                                                      gap-4))))
+                                         (a (@ (href "/me"))
+                                            ,(terminal-icon-button #:icon 'user
+                                                                   #:content
+                                                                   (G_
+                                                                    "back to me")))
+                                         (a (@ (href "/users/new"))
+                                            ,(terminal-icon-button #:icon 'user-plus
+                                                                   #:content
+                                                                   (G_
+                                                                    "new user")))))
+                               ,@(if (null? users)
+                                     (list `(div (@ (class ,(terminal-frame-class
+                                                             #:extra (append panel-body-classes
+                                                                             '(my-2 sm:my-4)))))
+                                                 ,(em (G_
+                                                       "no accounts yet: make the first one")
+                                                      #:color prose-ink)))
+                                     (map (lambda (u)
                                             (render-user G_ u)) users))))))
 
 ;; What a password is read against while it is being typed.
@@ -309,56 +366,89 @@
                     (defer "")
                     (src ,(asset-url "/js/password-strength.js"))) ""))))
 
+;;; ====== The page a reset link opens ======
+;;;
+;;; REJECTED is the reason the last submission came back -- `weak' or `mismatch'
+;;; -- and #f on a first visit.  Saying it is what makes retrying possible at
+;;; all: a reader sent back to the same form with no explanation types the same
+;;; password again.  The two fields ask a browser for a new password, so that a
+;;; password manager offers one rather than the current one, and the address the
+;;; link names is shown and not resubmitted -- the token is the whole of what the
+;;; submission carries.
+
 (define* (reset-password-page G_
-                              #:key token email)
-  (html-template G_
-                 #:title (format #f "byggsteg - ~a"
-                                 (G_ "Reset your password"))
-                 #:path "/password/reset"
-                 ;; The page is reached by a one-time link in a mail; a crawler
-                 ;; that wanders in would be resetting nothing.
-                 #:robots "noindex, nofollow"
-                 #:is-logged-in #f
-                 #:body `((div (@ (class ,(page-body-class)))
-                               ,(terminal-heading (G_ "Reset your password")
-                                                  #:tag 'h2)
-                               ,(sub-h3 (format #f "~a: ~a"
-                                                (G_
-                                                 "perform a password reset for")
-                                                (text-from-db email))
-                                        #:color prose-ink)
-                               (form (@ (method POST)
-                                        (action "/password/do-reset"))
-                                     (div (@ (class ,(terminal-frame-class
-                                                                           #:extra
-                                                                           (append
-                                                                            panel-body-classes
-                                                                            '(my-2
-                                                                              sm:my-4
-                                                                              max-w-prose)))))
-                                          (input (@ (hidden true)
-                                                    (name email)
-                                                    (value ,(text-from-db email))) "")
-                                          (input (@ (hidden true)
-                                                    (name reset-token)
-                                                    (value ,token)) "")
-                                          ,(terminal-input #:label (G_
-                                                                    "new password")
-                                                           #:name
-                                                           "new-password"
-                                                           #:value ""
-                                                           #:type 'password
-                                                           #:required #t)
-                                          ,(terminal-input #:label (G_
-                                                                    "confirm password")
-                                                           #:name
-                                                           "confirm-password"
-                                                           #:value ""
-                                                           #:type 'password
-                                                           #:required #t)
-                                          ,(password-strength-meter G_)
-                                          (div ,(terminal-submit-button (G_
-                                                                         "reset")))))))))
+                              #:key token email (rejected #f))
+  (let* ((rejection (cond
+                      ((equal? rejected "mismatch")
+                       (G_ "the two passwords you typed are not the same"))
+                      ((equal? rejected "weak")
+                       (G_
+                        "that password is too easy to guess, so it was not accepted; the rule below is what it has to pass"))
+                      (else #f))))
+    (html-template G_
+                   #:title (format #f "byggsteg - ~a"
+                                   (G_ "Reset your password"))
+                   #:path "/password/reset"
+                   ;; The page is reached by a one-time link in a mail; a crawler
+                   ;; that wanders in would be resetting nothing.
+                   #:robots "noindex, nofollow"
+                   #:is-logged-in #f
+                   #:body `((div (@ (class ,(page-body-class)))
+                                 ,(terminal-heading (G_ "Reset your password")
+                                                    #:tag 'h2)
+                                 ,(sub-h3 (format #f "~a: ~a"
+                                                  (G_
+                                                   "perform a password reset for")
+                                                  (text-from-db email))
+                                          #:color prose-ink)
+                                 (form (@ (method POST)
+                                          (action "/password/do-reset"))
+                                       (div (@ (class ,(terminal-frame-class
+                                                        #:extra
+                                                        (append
+                                                         panel-body-classes
+                                                         '(my-2
+                                                           sm:my-4
+                                                           max-w-prose)))))
+                                            (input (@ (hidden true)
+                                                      (name reset-token)
+                                                      (value ,token)) "")
+                                            ;; A submission that came back is
+                                            ;; announced, not silently repeated:
+                                            ;; the reader is owed the reason
+                                            ;; while they retype.
+                                            ,@(if rejection
+                                                  `((p (@ (role alert)
+                                                          (class ,(mk-class
+                                                                   (append
+                                                                    '(font-bold)
+                                                                    job-failed-face))))
+                                                        ,rejection))
+                                                  '())
+                                            ,(terminal-input #:label (G_
+                                                                      "new password")
+                                                             #:name
+                                                             "new-password"
+                                                             #:value ""
+                                                             #:type 'password
+                                                             #:required #t
+                                                             #:autocomplete
+                                                             "new-password")
+                                            ,(terminal-input #:label (G_
+                                                                      "confirm password")
+                                                             #:name
+                                                             "confirm-password"
+                                                             #:value ""
+                                                             #:type 'password
+                                                             #:required #t
+                                                             #:autocomplete
+                                                             "new-password")
+                                            ,(password-strength-meter G_)
+                                            (em (G_
+                                                  "this link is worth a week, and sets one password: following it again after the password is chosen changes nothing")
+                                                #:color muted-ink)
+                                            (div ,(terminal-submit-button (G_
+                                                                           "reset"))))))))))
 
 (define (make-permission-checkbox p)
   ;; The label a permission is read under is the console's own field label
@@ -371,6 +461,12 @@
                  #:label (format #f "~a" p)
                  #:name (format #f "~a" p)))))
 
+(define (back-to-management G_)
+  "The way back to the list of accounts, which every account form offers."
+  `(a (@ (href "/users/manage"))
+      ,(terminal-icon-button #:icon 'user-switch
+                             #:content (G_ "back to user management"))))
+
 (define* (new-user-page G_)
   (html-template G_
                  #:title (format #f "byggsteg - ~a"
@@ -381,6 +477,8 @@
                  #:body `((div (@ (class ,(page-body-class)))
                                (div ,(terminal-heading (G_ "New User")
                                                        #:tag 'h2))
+                               (div (@ (class ,(mk-class '(my-2))))
+                                    ,(back-to-management G_))
                                (div (@ (class ,(terminal-frame-class #:extra (append
                                                                               panel-body-classes
                                                                               '
@@ -464,6 +562,8 @@
                  #:body `((div (@ (class ,(page-body-class)))
                                (div ,(terminal-heading (G_ "Edit User")
                                                        #:tag 'h2))
+                               (div (@ (class ,(mk-class '(my-2))))
+                                    ,(back-to-management G_))
                                (div (@ (class ,(terminal-frame-class #:extra (append
                                                                               panel-body-classes
                                                                               '
@@ -477,9 +577,6 @@
                                                        "/users/edit/~a"
                                                        (assq-ref u
                                                                  'id))))
-                                          (input (@ (hidden "")
-                                                    (value ,(assq-ref u
-                                                                      'id))))
                                           (div ,(terminal-input #:label (G_
                                                                          "username")
                                                                 #:value (text-from-db
@@ -510,15 +607,13 @@
                                                              #:label (symbol->string
                                                                       p)
                                                              #:name p
-                                                             #:checked (not (nil?
-                                                                             (member
-                                                                              p
-
-                                                                              
-                                                                              (eval-string
-                                                                               (assq-ref
-                                                                                u
-                                                                                'permissions)))))))
+                                                             #:checked (and (memq
+                                                                             p
+                                                                             (permissions-of-column
+                                                                              (assq-ref
+                                                                               u
+                                                                               'permissions)))
+                                                                            #t)))
                                                           all-permissions))
                                                (div ,(terminal-submit-button (G_
                                                                               "edit"))))))))))

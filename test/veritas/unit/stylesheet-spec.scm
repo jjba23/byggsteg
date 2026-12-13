@@ -34,7 +34,9 @@
   #:use-module (srfi srfi-1)
   #:use-module (byggsteg olive-css)
   #:use-module (byggsteg html)
+  #:use-module (byggsteg permissions)
   #:use-module (app views about)
+  #:use-module (app views me)
   ;; `sxml->xml-string' is Artanis' own writer, the one `(:mime rc ...)' puts a
   ;; controller's page through, so the page read below is the one a reader gets.
   #:use-module (artanis utils)
@@ -59,6 +61,51 @@
    (lambda ()
      (sxml->xml-string (about-document (lambda (string)
                                          string))))))
+
+;;; The pages about accounts are drawn too.  They are what an administrator
+;;; spends their time on and what a change to a form reaches first, and a class
+;;; only they wear is still a class a reader is served -- the stylesheet is
+;;; pruned from the names the sources spell, and a name this suite never draws
+;;; is a rule nobody notices is missing.
+
+(define (an-account-row)
+  `((id . "spec-account")
+    (username . "spec-reader")
+    (email . "spec@example.org")
+    (password . "")
+    (salt . "")
+    (permissions unquote
+                 (permissions->column '(byggsteg:job-create
+                                        byggsteg:job-delete)))))
+
+(define (the-account-pages)
+  (let ((G_ (lambda (string) string))
+        (user (an-account-row))
+        (token '((owner-id . "spec-account")
+                 (owner-permissions byggsteg:job-create byggsteg:job-delete)
+                 (token-expires-at . 1792692817))))
+    (apply string-append
+           (map (lambda (page)
+                  (as-an-unnamed-deployment
+                   (lambda ()
+                     (sxml->xml-string (page)))))
+                (list (lambda ()
+                        (me-page G_
+                                 #:user user
+                                 #:token token
+                                 #:is-logged-in #t))
+                      (lambda ()
+                        (users-page G_
+                                    #:users (list user)))
+                      (lambda ()
+                        (new-user-page G_))
+                      (lambda ()
+                        (edit-user-page G_ user))
+                      (lambda ()
+                        (reset-password-page G_
+                                             #:token "spec-token"
+                                             #:email "spec@example.org"
+                                             #:rejected "mismatch")))))))
 
 (define (classes-of markup)
   "The class names MARKUP is drawn with, as its `class' attributes write them."
@@ -94,7 +141,8 @@
               (or (string-null? class)
                   (answered-beside-the-utilities? class)
                   (defines-class? sheets (escape-class-name class))))
-            (classes-of (a-page-of-the-console)))))
+            (classes-of (string-append (a-page-of-the-console)
+                                       (the-account-pages))))))
 
 (define stylesheet-suite
   (suite "The stylesheet the pages read"

@@ -78,14 +78,10 @@
      #:cookies '(names x-bewaking-byggsteg)
      (lambda (rc)
        (define (go-to-users-management)
-         (let* ((t (decrypt-token #:token (:cookies-value rc
-                                           "x-bewaking-byggsteg")
-                                  #:encryption-key encryption-key
-                                  #:signing-key signing-key))
-                (user-repo (make-sqlite-user-repository))
-                (user (get-user-by-id user-repo
-                                      (assq-ref t
-                                                'owner-id)))
+         ;; The guard has already opened the session and found the permission
+         ;; this page takes, so there is nothing here to read out of the cookie
+         ;; again: the page is the list, and the list is the query.
+         (let* ((user-repo (make-sqlite-user-repository))
                 (users (get-users user-repo)))
            (response-emit (:mime rc
                                  (users-page (:i18n rc)
@@ -123,7 +119,15 @@
                                    (reset-password-page (:i18n rc)
                                                         #:token token
                                                         #:email (assq-ref u
-                                                                          'email))))
+                                                                          'email')
+                                                        ;; Why the last
+                                                        ;; submission came back,
+                                                        ;; when it did: `weak' or
+                                                        ;; `mismatch', and #f on a
+                                                        ;; first visit.
+                                                        #:rejected (get-from-qstr
+                                                                    rc
+                                                                    "password-rejected"))))
              (response-emit (error-page 404)
                             #:status 404
                             #:headers '((content-type text/html)))))))
@@ -143,17 +147,23 @@ that it could not do it -- on the page it lands the reader on."
           (uri-encode title)
           (uri-encode body)))
 
-;; What a password is missing, said as the reader has to act on it: the rules
-;; the form lists, named back to them, rather than a verdict they cannot use.
-(define (password-advice G_ password)
-  (let ((missing (password-missing-rules password)))
-    (if (null? missing)
-        (G_ "a password needs to be longer, or of more kinds of character")
-        (format #f "~a: ~a"
-                (G_ "a password needs")
-                (string-join (map (lambda (rule)
-                                    (G_ (assq-ref password-rules rule)))
-                                  missing) ", ")))))
+;; The list of accounts, with what just happened said in the tray every page
+;; carries.  A submission answered with a redirect and nothing else is a
+;; submission a reader cannot tell from one that was lost, so every one of the
+;; account forms below answers with this: the list, and a sentence on it.
+(define (accounts-notice G_ title body)
+  (format #f "~a/users/manage/?~a"
+          (current-myhost)
+          (notification-query G_ title body)))
+
+(define (filled? value)
+  "Whether VALUE is a string with something in it that is not whitespace.
+
+The forms ask a browser for these fields, and a browser is not what sends them:
+a field left out of a submission, or sent as an empty string, is a value this
+deployment has to refuse rather than write into a column that is NOT NULL."
+  (and (string? value)
+       (not (string=? "" (string-trim-both value)))))
 
 (post "/password/reset"
       #:cookies '(names x-bewaking-byggsteg)
@@ -174,41 +184,27 @@ that it could not do it -- on the page it lands the reader on."
                                                  'owner-id))
                       (get-user-by-email user-repo email))))
           
-          ;; The answer the page carries is the answer the mail service gave:
-          ;; a reset link that was not taken is reported as one that was not
-          ;; taken, rather than left for the reader to wait on.
-          (let (               (taken? (and u
-                             (request-password-reset
-                              #:user u
-                              #:password-reset-repo
-                              password-reset-repo))))
-            (redirect-to rc
-                         (string->uri (format #f "~a/?~a"
-                                              (current-myhost)
-                                              (notification-query G_
-                                                                  (cond
-                                                                    ((not u)
-                                                                     (G_
-                                                                      "Password reset"))
-                                                                    (taken? (G_
-                                                                             "Password reset link sent"))
-                                                                    (else (G_
-                                                                           "Could not send the password reset link")))
-                                                                  (cond
-                                                                    ((not u)
-                                                                     (G_
-                                                                      "If that address has an account here, a reset link is on its way."))
-                                                                    (taken? (format
-                                                                             #f
-                                                                             "~a ~a"
-                                                                             (G_
-                                                                              "Look in the inbox of")
-                                                                             (assq-ref
-                                                                              u
-                                                                              'email)))
-                                                                    (else (G_
-                                                                           "The mail service did not take it. Please try again in a moment."))))))
-                         #:status 302)))))
+          ;; The answer is the same whether or not the address is on file, and
+          ;; whether or not the mail was taken.  This form is the one place an
+          ;; anonymous reader can ask this deployment what it knows, and an
+          ;; answer that differs is an answer to the question "does this address
+          ;; have an account here?".  A mail that could not be sent is said on
+          ;; the error port by `(byggsteg mail)', which is where the operator
+          ;; who can do something about it reads it; the administrator who is
+          ;; waiting for an invitation is told, because they already know the
+          ;; account exists (see `/users/new').
+          (and u (request-password-reset #:user u
+                                         #:password-reset-repo
+                                         password-reset-repo))
+          (redirect-to rc
+                       (string->uri (format #f "~a/?~a"
+                                            (current-myhost)
+                                            (notification-query G_
+                                                                (G_
+                                                                 "Password reset")
+                                                                (G_
+                                                                 "If that address has an account here, a reset link is on its way."))))
+                       #:status 302))))
 
 (post "/password/do-reset"
       #:cookies '(names x-bewaking-byggsteg)
@@ -216,7 +212,6 @@ that it could not do it -- on the page it lands the reader on."
       (lambda (rc)
         (let* ((G_ (:i18n rc))
                (body (alist-from-url-encoded-body (rc-body rc)))
-               (email (assoc-ref body "email"))
                (reset-token (assoc-ref body "reset-token"))
                (new-password (assoc-ref body "new-password"))
                (confirm-password (assoc-ref body "confirm-password"))
@@ -240,17 +235,18 @@ that it could not do it -- on the page it lands the reader on."
           ;; The form again, with what was wrong with the submission said on it,
           ;; is the answer to a submission this deployment will not take: the
           ;; password the reader chose is the one thing they can change, and an
-          ;; error page about it is a page they can do nothing with.
-          (define (ask-again title body)
+          ;; error page about it is a page they can do nothing with.  REASON is
+          ;; `mismatch' or `weak', and the page says it beside the fields rather
+          ;; than leaving the reader to guess what to type differently.
+          (define (ask-again reason)
             (redirect-to rc
                          (string->uri (format #f
-                                              "~a/password/reset/token/~a?~a"
+                                              "~a/password/reset/token/~a?password-rejected=~a"
                                               (current-myhost)
                                               (uri-encode (if (string?
                                                                reset-token)
                                                               reset-token ""))
-                                              (notification-query G_ title
-                                                                  body)))
+                                              reason))
                          #:status 302))
           (cond
             ;; A link that cannot be used is the same path that answers
@@ -260,14 +256,12 @@ that it could not do it -- on the page it lands the reader on."
                             #:status 404
                             #:headers '((content-type text/html))))
             ((not (equal? new-password confirm-password))
-             (ask-again (G_ "The two passwords did not match")
-                        (G_ "Type the same password in both fields.")))
+             (ask-again "mismatch"))
             ;; What the page reads while a password is typed is a courtesy; this
             ;; is the deployment keeping its own rules, and the rules a password
             ;; is kept by are the ones the page listed.
             ((not (password-strong-enough? new-password))
-             (ask-again (G_ "That password is not strong enough")
-                        (password-advice G_ new-password)))
+             (ask-again "weak"))
             (else (let* ((new-salt (generate-string-uuid))
                          (h (string->sha-256 (string-append new-password
                                                             new-salt)))
@@ -305,17 +299,11 @@ that it could not do it -- on the page it lands the reader on."
      #:cookies '(names x-bewaking-byggsteg)
      (lambda (rc)
        (define (go-to-new-user)
-         (let* ((t (decrypt-token #:token (:cookies-value rc
-                                           "x-bewaking-byggsteg")
-                                  #:encryption-key encryption-key
-                                  #:signing-key signing-key))
-                (user-repo (make-sqlite-user-repository))
-                (user (get-user-by-id user-repo
-                                      (assoc-ref t
-                                                 'owner-id)))
-                (users (get-users user-repo)))
-           (response-emit (:mime rc
-                                 (new-user-page (:i18n rc))))))
+         ;; The guard found the permission this form takes; the form itself is
+         ;; the same for every administrator, so it reads no session and no
+         ;; account.
+         (response-emit (:mime rc
+                               (new-user-page (:i18n rc)))))
 
        (bewaking-endpoint #:token-name 'x-bewaking-byggsteg
                           #:needed-permissions '(byggsteg:modify-permissions)
@@ -358,51 +346,79 @@ that it could not do it -- on the page it lands the reader on."
       #:i18n '(cookie "lang")
       (lambda (rc)
         (define (do-new-user)
-          (let* ((body (alist-from-url-encoded-body (rc-body rc)))
+          (let* ((G_ (:i18n rc))
+                 (body (alist-from-url-encoded-body (rc-body rc)))
                  (username (assoc-ref body "username"))
                  (email (assoc-ref body "email"))
-                 (permissions (filter (lambda (p)
-                                        (not (equal? #f p)))
-                                      (map (lambda (p)
-                                             (from-checkbox body p))
-                                           all-permissions)))
-                 (new-id (generate-string-uuid))
                  (user-repo (make-sqlite-user-repository))
-                 (password-reset-repo (make-sqlite-password-reset-repository))
-                 (_ (insert-user user-repo
-                                 `((id unquote new-id)
-                                   (username unquote username)
-                                   (email unquote email)
-                                   (password . "")
-                                   (salt . "")
-                                   (permissions unquote
-                                                (format #f "`~s" permissions)))))
-
-                 (u (get-user-by-id user-repo new-id))
-                 (G_ (:i18n rc))
-                 ;; The account is made here and its password is not: what the
-                 ;; new account needs to sign in is the reset link this sends,
-                 ;; so whether that link went out is part of how the creation
-                 ;; went -- a reader is told which of the two happened.
-                 (taken? (request-password-reset
-                          #:user u
-                          #:password-reset-repo
-                          password-reset-repo)))
-            (redirect-to rc
-                         (string->uri (format #f "~a/users/manage/?~a"
-                                              (current-myhost)
-                                              (notification-query G_
-                                                                  (if taken?
-                                                                      (G_
-                                                                       "User created")
-                                                                      (G_
-                                                                       "User created, but the invitation could not be sent"))
-                                                                  (if taken?
-                                                                      (G_
-                                                                       "A link to set a password has been sent to them.")
-                                                                      (G_
-                                                                       "The account has no password yet: use reset password on it to send the invitation again.")))))
-                         #:status 302)))
+                 ;; The email column is the table's one unique key, and saying
+                 ;; so here answers the administrator with the list and a
+                 ;; sentence rather than letting the index raise a 500.
+                 (existing (and (filled? email)
+                                (get-user-by-email user-repo email))))
+            (cond
+              ((not (filled? username))
+               (redirect-to rc
+                            (string->uri (accounts-notice G_
+                                                          (G_ "No user was made")
+                                                          (G_
+                                                           "An account needs a username.")))
+                            #:status 302))
+              ((not (filled? email))
+               (redirect-to rc
+                            (string->uri (accounts-notice G_
+                                                          (G_ "No user was made")
+                                                          (G_
+                                                           "An account needs an email address.")))
+                            #:status 302))
+              (existing
+               (redirect-to rc
+                            (string->uri (accounts-notice G_
+                                                          (G_
+                                                           "That address is already in use")
+                                                          (G_
+                                                           "An account already uses that email address; nothing was made.")))
+                            #:status 302))
+              (else
+               (let* ((permissions (filter (lambda (p)
+                                             (not (equal? #f p)))
+                                           (map (lambda (p)
+                                                  (from-checkbox body p))
+                                                all-permissions)))
+                      (new-id (generate-string-uuid))
+                      (password-reset-repo
+                       (make-sqlite-password-reset-repository))
+                      (_ (insert-user user-repo
+                                      `((id unquote new-id)
+                                        (username unquote username)
+                                        (email unquote email)
+                                        (password . "")
+                                        (salt . "")
+                                        (permissions unquote
+                                                     (permissions->column
+                                                      permissions)))))
+                      (u (get-user-by-id user-repo new-id))
+                      ;; The account is made here and its password is not:
+                      ;; what the new account needs to sign in is the reset
+                      ;; link this sends, so whether that link went out is
+                      ;; part of how the creation went -- a reader is told
+                      ;; which of the two happened.
+                      (taken? (request-password-reset
+                               #:user u
+                               #:password-reset-repo
+                               password-reset-repo)))
+                 (redirect-to rc
+                              (string->uri (accounts-notice G_
+                                                            (if taken?
+                                                                (G_ "User created")
+                                                                (G_
+                                                                 "User created, but the invitation could not be sent"))
+                                                            (if taken?
+                                                                (G_
+                                                                 "A link to set a password has been sent to them.")
+                                                                (G_
+                                                                 "The account has no password yet: use reset password on it to send the invitation again."))))
+                              #:status 302))))))
         (bewaking-endpoint #:token-name 'x-bewaking-byggsteg
                            #:needed-permissions '(byggsteg:modify-permissions)
                            #:rc rc
@@ -411,17 +427,19 @@ that it could not do it -- on the page it lands the reader on."
 
 (post "/users/delete"
       #:cookies '(names x-bewaking-byggsteg)
+      #:i18n '(cookie "lang")
       (lambda (rc)
         (define (do-delete-user)
-          (let* ((body (alist-from-url-encoded-body (rc-body rc)))
+          (let* ((G_ (:i18n rc))
+                 (body (alist-from-url-encoded-body (rc-body rc)))
                  (id (assoc-ref body "id"))
                  (user-repo (make-sqlite-user-repository))
-                 (_ (delete-user-by-id user-repo
-                                       (assoc-ref body "id"))))
+                 (_ (delete-user-by-id user-repo id)))
             (redirect-to rc
-                         (string->uri (format #f
-                                              "~a/users/manage/?deleted=true"
-                                              (current-myhost)))
+                         (string->uri (accounts-notice G_
+                                                       (G_ "User deleted")
+                                                       (G_
+                                                        "The account has been deleted.")))
                          #:status 302)))
         (bewaking-endpoint #:token-name 'x-bewaking-byggsteg
                            #:needed-permissions '(byggsteg:modify-permissions)
@@ -431,29 +449,68 @@ that it could not do it -- on the page it lands the reader on."
 
 (post "/users/edit/:id"
       #:cookies '(names x-bewaking-byggsteg)
+      #:i18n '(cookie "lang")
       (lambda (rc)
         (define (do-edit-user)
-          (let* ((body (alist-from-url-encoded-body (rc-body rc)))
+          (let* ((G_ (:i18n rc))
+                 (body (alist-from-url-encoded-body (rc-body rc)))
+                 (id (params rc "id"))
                  (username (assoc-ref body "username"))
                  (email (assoc-ref body "email"))
-                 (permissions (filter (lambda (p)
-                                        (not (equal? #f p)))
-                                      (map (lambda (p)
-                                             (from-checkbox body p))
-                                           all-permissions)))
                  (user-repo (make-sqlite-user-repository))
-                 (_ (update-user-by-id user-repo
-                                       (params rc "id")
-                                       `((username unquote username)
-                                         (email unquote email)
-                                         (permissions unquote
-                                                      (format #f "`~s"
-                                                              permissions))))))
-            (redirect-to rc
-                         (string->uri (format #f
-                                              "~a/users/manage/?edited=true"
-                                              (current-myhost)))
-                         #:status 302)))
+                 ;; The address may be this account's own, and may not be
+                 ;; another's: the column is unique, and a change that would
+                 ;; collide is answered with the list rather than with a 500.
+                 (existing (and (filled? email)
+                                (get-user-by-email user-repo email))))
+            (cond
+              ((not (filled? username))
+               (redirect-to rc
+                            (string->uri (accounts-notice G_
+                                                          (G_ "No change was made")
+                                                          (G_
+                                                           "An account needs a username.")))
+                            #:status 302))
+              ((not (filled? email))
+               (redirect-to rc
+                            (string->uri (accounts-notice G_
+                                                          (G_ "No change was made")
+                                                          (G_
+                                                           "An account needs an email address.")))
+                            #:status 302))
+              ((and existing
+                    (not (equal? (assq-ref existing
+                                           'id)
+                                 id)))
+               (redirect-to rc
+                            (string->uri (accounts-notice G_
+                                                          (G_
+                                                           "That address is already in use")
+                                                          (G_
+                                                           "Another account uses that email address; nothing was changed.")))
+                            #:status 302))
+              (else
+               (let* ((permissions (filter (lambda (p)
+                                             (not (equal? #f p)))
+                                           (map (lambda (p)
+                                                  (from-checkbox body p))
+                                                all-permissions)))
+                      (_ (update-user-by-id user-repo
+                                            id
+                                            `((username unquote username)
+                                              (email unquote email)
+                                              (permissions unquote
+                                                           (permissions->column
+                                                            permissions))))))
+                 ;; A session carries the permissions it was signed in with, so
+                 ;; the account picks the new ones up by signing in again --
+                 ;; which is the sentence the tray carries.
+                 (redirect-to rc
+                              (string->uri (accounts-notice G_
+                                                            (G_ "User changed")
+                                                            (G_
+                                                             "The account has been changed; its holder keeps the permissions of the session they are signed in with until they sign in again.")))
+                              #:status 302))))))
         (bewaking-endpoint #:token-name 'x-bewaking-byggsteg
                            #:needed-permissions '(byggsteg:modify-permissions)
                            #:rc rc

@@ -724,7 +724,7 @@ The password is hashed (SHA-256, with a salt of its own per user) the same way a
 
 ** Making the other users
 
-Once one super user exists, the rest are made at ~/users/new~ while signed in as it. There you give a username, an email and the permissions the account should hold, and the account is created with no password: byggsteg sends it a password-reset link through Pingwing (see [[*Sending mail (Pingwing)]]), and the person sets a password from that link. Until they do, the account exists and cannot sign in.
+Once one super user exists, the rest are made at ~/users/new~ while signed in as it. There you give a username, an email and the permissions the account should hold, and the account is created with no password: byggsteg sends it a password-reset link through Pingwing (see [[*Sending mail (Pingwing)]]), and the person sets a password from that link. Until they do, the account exists and cannot sign in. What became of the form is said on the list of accounts it lands you on: the account was made, and whether the invitation went out. An address another account already uses, and a field sent empty, are answered there too, with nothing made.
 
 For a deployment that has no mail service yet, a user can also be made from the command line, with the permissions named as a comma-separated list after the password:
 
@@ -741,7 +741,9 @@ maak create-user carol carol@example.org 'a-third-password' ""
 
 The last command's empty word is an empty list of permissions, so carol's account can sign in and read, and nothing more.
 
-~/users/manage~ lists the users and offers to delete each one, and ~/users/edit/<id>~ changes a username, an email or a set of permissions. An account whose permissions were changed keeps the ones it was given until its session ends: the token it is carrying was minted with the old set, which is why the pages remind a reader to sign out and in again.
+~/users/manage~ lists the users as a card each -- who the account is, the permissions it holds drawn one term each, and the two things that can be done to it -- with the form that makes another above them. ~/users/edit/<id>~ changes a username, an email or a set of permissions, and deleting one asks a question that names the account. An account whose permissions were changed keeps the ones it was given until its session ends: the token it is carrying was minted with the old set. The account's own page (~/me~) draws the permissions the account holds and says, when the session was signed in with something else, that signing out and in again is how the new grants are picked up.
+
+Asking for a reset link -- the form beside the sign-in one -- is answered the same way whether or not the address is on file, and whether or not the mail went out: the form is the one place a visitor can ask this deployment what it knows, and an answer that differs is an answer to whether somebody has an account here. A link that could not be sent is reported on the deployment's own error port, where an operator reads it. The page a link opens asks for the new password twice, says what the password has to be while it is typed, and says back what was wrong with a submission it did not take.
 
 ** Signing in from a script
 
