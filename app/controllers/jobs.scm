@@ -22,7 +22,9 @@
         (byggsteg domain log)
         (byggsteg sqlite job)
         (byggsteg sqlite log)
-        (app views jobs))
+        (artanis utils)
+        (app views jobs)
+        (app views badge))
 
 (get "/jobs/request"
      #:mime 'xml
@@ -135,3 +137,31 @@
                            #:rc rc
                            #:happy-flow do-delete
                            #:unhappy-flow back-to-login)))
+
+;; A run's status as a picture, for a README that wants to show it: the
+;; SVG an `<img>' loads rather than a page a browser draws.  The status is the
+;; run's -- the three flags of the job row, read the way the API reads them
+;; (`run-status' in `(byggsteg domain job)') -- and the badge says it in a word
+;; as well as in a colour, since a picture is not a status a `curl' or a screen
+;; reader can take in.
+;;
+;; It needs no credential, which is the same reading the run's log and its
+;; artifact are given: what the badge shows is the colour of a page anybody with
+;; the link can already read.  What is checked is that there is a run to colour,
+;; so a link to a run that was removed (or one that never was) is answered 404
+;; rather than with a green badge for nothing.
+;;
+;; `no-cache' is the answer's whole caching story: a run that is still going
+;; changes colour as it goes, and a README that kept the first picture it was
+;; handed would say `queued' for ever.
+(get "/jobs/:id/badge.svg"
+     (lambda (rc)
+       (let* ((job-repo (make-sqlite-job-repository))
+              (job (get-job-by-id job-repo (params rc "id"))))
+         (if (not job)
+             (response-emit (error-page 404)
+                            #:status 404
+                            #:headers '((content-type text/html)))
+             (response-emit (sxml->xml-string (job-badge (run-status job)))
+                            #:headers '((content-type image/svg+xml)
+                                        (cache-control no-cache)))))))

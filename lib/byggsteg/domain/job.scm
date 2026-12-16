@@ -16,7 +16,8 @@
                      search-jobs
                      insert-job
                      delete-job-by-id
-                     update-job-by-id))
+                     update-job-by-id
+                     run-status))
 
 ;; -- Record definition ---
 
@@ -67,3 +68,29 @@ for the activity heatmap to count them by day.")
 
 (define-repo-method delete-job-by-id repo-delete-job-by-id
                     "Deletes a job identified by ID in the given REPO.")
+
+;;; ====== What a run's flags say ======
+
+(define (run-status job)
+  "JOB's status, as one word: `succeeded', `failed', `running' or `queued'.
+
+The three flags a run carries are read in the order a page reads them
+(`job-status-label' in `(byggsteg html)'): a run that finished well, one that
+failed, one that is still going, and -- for a run whose row says nothing yet,
+which the queue worker has taken and not started -- one that is queued.  It is
+here rather than in the API because the API is not the only reader of it: the
+badge a README shows reads the same three flags into the same word."
+  (cond
+    ((equal? 1
+             (assq-ref job
+                       'job-success))
+     'succeeded)
+    ((equal? 1
+             (assq-ref job
+                       'job-failed))
+     'failed)
+    ((equal? 1
+             (assq-ref job
+                       'job-in-progress))
+     'running)
+    (else 'queued)))

@@ -65,7 +65,7 @@
   ;; The permissions column is read and written in one place, `(byggsteg
   ;; permissions)', and this module hands its reader on rather than keeping a
   ;; second reading of it.
-  #:re-export (permissions-of-column)
+  #:re-export (permissions-of-column run-status)
   #:export (api-base api-json
                      api-no-content
                      api-problem
@@ -84,7 +84,6 @@
                      maximum-page-limit
                      page-window
                      column-text
-                     run-status
                      run-json
                      runs-json
                      log-json
@@ -477,28 +476,6 @@ rather than a raise: a row written by hand must not be able to break the answer
 about the rows beside it."
   (if (string? value) value
       (format #f "~a" (or value ""))))
-
-(define (run-status job)
-  "JOB's status, as one word.
-
-The three flags a run carries are read in the order a page reads them
-(`job-status-label'): a run that finished well, one that failed, one that is
-still going, and -- for a run whose row says nothing yet, which the queue worker
-has taken and not started -- one that is queued."
-  (cond
-    ((equal? 1
-             (assq-ref job
-                       'job-success))
-     'succeeded)
-    ((equal? 1
-             (assq-ref job
-                       'job-failed))
-     'failed)
-    ((equal? 1
-             (assq-ref job
-                       'job-in-progress))
-     'running)
-    (else 'queued)))
 
 (define (log-id-of logs job-id)
   "The id of the log JOB-ID wrote, found among LOGS, or #f.

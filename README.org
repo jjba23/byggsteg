@@ -152,6 +152,9 @@ thread of the same program.  See [[*Concurrency and the queue]].
 - *Retention that keeps a deployment honest.*  Finished runs are pruned after
   30 days by default (set ~job-retention-days~ to 0 and none are), log, tarballs
   and row going together.
+- *A status badge per run.*  ~GET /jobs/<id>/badge.svg~ is an SVG a README can
+  show: the deployment's name and the run's status, in the console's own three
+  colours and in a word beside them.  See [[*Reading a job's status]].
 - *A REST API.*  Submit a job, poll its status, retry one, sign in -- ~/api/v2~
   hands your scripts the same permissions the web interface uses, and is
   described by a document it serves itself.  The four calls of ~/api/v1~ are
@@ -478,6 +481,18 @@ The answer says how long that output is, so a client that already has some of it
 ** Reading a job's status
 
 Every list of jobs gives each of them a colour: green for one that finished well, blue for one still in progress, red for one that failed. The same three colours label the status on the job's log page, so a pipeline's stage is found by its colour rather than by reading its flags.
+
+The same colour is a picture a README can show, one SVG per run:
+
+#+begin_src text
+https://byggsteg.jointhefreeworld.org/jobs/<job-id>/badge.svg
+#+end_src
+
+#+begin_src markdown
+![build](https://byggsteg.jointhefreeworld.org/jobs/<job-id>/badge.svg)
+#+end_src
+
+The badge carries the deployment's own name (~BYGGSTEG_NAME~) and the run's status as a word beside the colour, in the document and in its title, so a reader who cannot see the picture, a reader who cannot tell the three colours apart and a ~curl~ are told the same thing.  The route answers ~image/svg+xml~, needs no credential -- what it shows is the colour of a page anybody with the link can already read -- and answers 404 for a run that is not there.  The status colours are the console's own three inks, so a README and the page cannot come to say different things about the same run.
 
 ------------------
 
