@@ -960,43 +960,51 @@ diff -r /tmp/byggsteg-js-check pub/js'")
 
 ;; ====== The container image ======
 ;;
-;; byggsteg's own Podman image: the pinned Guix environment and the checkout,
-;; with `/app/serve' starting the server in it.  Nothing a deployment owns is in
-;; it -- `env.scm', `byggsteg.db' and the `prv/' directory Artanis keeps its own
-;; SQLite file in are mounted at `/etc/byggsteg' (see `compose.yaml'), and the
-;; image names the first two with BYGGSTEG_ENV and BYGGSTEG_DB -- so one image
-;; serves every deployment of the release it was built from.
+;; byggsteg's own Podman image: the checkout of the release and `/app/serve`
+;; starting the server in the pinned Guix environment.  Everything a deployment
+;; owns is mounted at `/etc/byggsteg` -- `env.scm', `byggsteg.db', the `prv/'
+;; directory Artanis keeps its own SQLite file in, the clones the jobs run in
+;; and the artifacts they collect -- and named by BYGGSTEG_ENV and BYGGSTEG_DB;
+;; see `compose.yaml'.
 ;;
-;; The root file system is exported here rather than by the container builder:
-;; `guix pack -f docker' refuses this manifest (its profile holds two Guile
-;; versions, one of them propagated by mutastructura), so what goes into the
-;; image is the closure of the profile the pinned shell builds, which is the
-;; environment every other task here already runs in.
+;; The environment is not in the image.  The closure of this project is a
+;; gigabyte and a half, the image that carried it took two and a half minutes
+;; per build and a copy of every store path, and the machine that runs the
+;; container is the machine whose Guix store built the environment anyway.  So
+;; the image takes the pinned profile from there -- `/gnu/store` mounted
+;; read-only, as `compose.yaml` does -- and what it carries is the checkout: a
+;; couple of megabytes, built in seconds.  `maak container-image' resolves the
+;; profile of `manifest.container.scm', which realises it and registers it as a
+;; garbage collector root so a store collection keeps it, and builds the image.
+;;
+;; A machine that does not have that store needs the profile realised there:
+;; `guix time-machine -C channels.scm -- shell -m manifest.container.scm' on
+;; it, or `guix archive --export` from the machine that built the image.
 
 (define container-image-name
   "localhost/byggsteg")
 
-(define container-rootfs-tar
-  "byggsteg-rootfs.tar")
+(define container-image-tar
+  "byggsteg-image.tar")
 
 (define container-staging-dir
-  "tmp/byggsteg-rootfs")
+  "tmp/byggsteg-image")
 
-;; What the image carries beyond the manifest: the programs a `guix shell' took
-;; from the host instead, and that a container has none of.  Podman is the
-;; client a job's builds reach the machine's API socket with, git is what a
-;; clone step runs, coreutils is what the framework shells out to, tar and gzip
-;; pack an artifact, glibc-locales is the `en_US.UTF-8' ENTRY sets, and maak is
-;; the runner a job's own target asks for.
-(define container-extra-packages
-  '("podman" "git" "coreutils" "glibc-locales" "gzip" "tar" "maak"))
+;; The manifest the image's environment comes from: the server's, which is what
+;; `manifest.scm' is for a developer less the toolchain a deployment never runs.
+(define container-manifest
+  "manifest.container.scm")
+
+;; Where the pinned profile is registered as a garbage collector root: a symlink
+;; to its store path, kept in the checkout, so the store collection that runs on
+;; a deployment's machine knows the container's environment is in use.
+(define container-profile-root
+  "tmp/byggsteg-profile")
 
 (define (container-shell-argv . words)
-  "The argv of the pinned Guix shell, with the image's packages, running WORDS."
+  "The argv of the pinned Guix shell, running WORDS in the image's environment."
   (append (list "guix" "time-machine" "-C" "channels.scm" "--"
-                "shell" "-m" "manifest.scm")
-          container-extra-packages
-          (list "--")
+                "shell" "-m" container-manifest "--")
           words))
 
 (define (container-shell-environment)
@@ -1011,6 +1019,34 @@ diff -r /tmp/byggsteg-js-check pub/js'")
                                (substring line (1+ equals))))))
                 (string-split text #\newline))))
 
+(define (container-register-root profile)
+  "Register `container-profile-root' as a garbage collector root to PROFILE.
+
+A root is a symlink to a store path that `guix gc` follows, and the symlink is
+made here as well so that a reader of the checkout can see what the container
+runs on.  The registration is asked of the daemon, which is what a store
+collection reads.
+
+`guix shell --root' would do both and cannot on this pin: its
+`register-gc-root' calls `store-lift' outside the monad, so it makes the
+symlink and then raises before the command it was asked to run."
+  (mkdir-p (dirname container-profile-root))
+  (when (or (file-exists? container-profile-root)
+            (false-if-exception (readlink container-profile-root)))
+    (delete-file container-profile-root))
+  (symlink profile container-profile-root)
+  (let ((script (string-append container-staging-dir "-root.scm")))
+    (container-write-file
+     script
+     (~ "(use-modules (guix store))
+(with-store store
+  (add-indirect-root store ~s))
+"
+        (string-append (getcwd) "/" container-profile-root))
+     #o644)
+    (run (list "guix" "repl" script))
+    (delete-file-recursively script)))
+
 (define (container-environment-value environment name)
   "The value NAME has in ENVIRONMENT, or #f."
   (let ((entry (assoc name environment)))
@@ -1020,8 +1056,8 @@ diff -r /tmp/byggsteg-js-check pub/js'")
   "The Guix profile the pinned shell built, read from the PATH it set.
 
 The first entry of that PATH is `<profile>/bin'.  The profile is where the
-programs live in the image, and what the load paths the image is handed have
-to be under."
+programs live -- in the store, which the container is handed read-only -- and
+what the load paths the image is handed have to be under."
   (let ((path (container-environment-value environment "PATH")))
     (and path
          (let ((first (car (string-split path #\:))))
@@ -1034,8 +1070,8 @@ to be under."
 
 The shell's own load paths name the host as well -- the Guix a user built for
 themselves, the profile of their login -- and a container that read them would
-read a path that is not there.  What a container reads is what the image
-carries."
+read a path that is not there.  What a container reads is the profile it was
+built on."
   (and value
        (let ((kept (filter (lambda (path)
                              (string-prefix?
@@ -1046,10 +1082,10 @@ carries."
 (define (container-env-file-text profile environment)
   "The `KEY=value' lines the image's `/app/serve' sources.
 
-Only what names something inside the image is kept: the Guile load paths, the
+Only what names something inside the profile is kept: the Guile load paths, the
 extensions path, the DBD path and the profile's own locales.  The locale is
-`C.UTF-8' here, what the server reads its own text in; the `en_US.UTF-8'
-ENTRY asks for by name is found in GUIX_LOCPATH."
+`C.UTF-8' here, what the server reads its own text in; the `en_US.UTF-8' ENTRY
+asks for by name is found in GUIX_LOCPATH."
   (string-append
    (string-join
     (append
@@ -1072,14 +1108,18 @@ ENTRY asks for by name is found in GUIX_LOCPATH."
 
 (define container-serve-script
   "#!/bin/sh
-# Run byggsteg's server in the pinned Guix environment this image carries.
+# Run byggsteg's server in the pinned Guix environment this image names.
 #
-# `maak container-image' wrote `.guix-env' beside this script: the load paths
-# of the image's Guix profile and its locale directory.  Everything a
-# deployment owns is under /etc/byggsteg, which is the mount: `env.scm',
-# `byggsteg.db', the `prv/' Artanis opens its own SQLite file from, the clones
-# the jobs run in and the artifacts they collect.
+# `maak container-image' wrote `.guix-env' beside this script: the load paths of
+# the profile the image was built on, whose store is mounted read-only.  And
+# everything a deployment owns is under /etc/byggsteg, which is the other mount:
+# `env.scm', `byggsteg.db', the `prv/' Artanis opens its own SQLite file from,
+# the clones the jobs run in and the artifacts they collect.
 set -eu
+if [ ! -d /gnu/store ]; then
+  echo 'byggsteg: /gnu/store is not mounted; run the container with -v /gnu/store:/gnu/store:ro' >&2
+  exit 1
+fi
 mkdir -p /etc/byggsteg/prv /etc/byggsteg/job-clone /etc/byggsteg/artifacts
 set -a
 . /app/.guix-env
@@ -1097,10 +1137,9 @@ exec art work -c conf/production.conf \"$@\"
 (define (container-symlink-binaries profile destination)
   "Fill DESTINATION with symlinks to every program in PROFILE's bin.
 
-The image is a store closure, so its programs live in store paths and its root
-has no `/bin' at all.  A program started through `/bin/sh` -- the script the
-image's entry point is -- needs one by that name, and so does anything that
-looks in `/usr/bin`."
+The image is a scratch file system over the store, so its root has no `/bin` at
+all.  A program started through `/bin/sh` -- the script the image's entry point
+is -- needs one by that name, and so does anything that looks in `/usr/bin`."
   (mkdir-p destination)
   (for-each (lambda (name)
               (let ((target (~ "~a/bin/~a" profile name)))
@@ -1143,64 +1182,59 @@ looks in `/usr/bin`."
     (mkdir-p (~ "~a/tmp" staging))
     (chmod (~ "~a/tmp" staging) #o1777)))
 
-(define (container-export-rootfs! closure)
-  "Tar the staging root and the CLOSURE into `container-rootfs-tar'."
-  (let ((tarball (string-append (getcwd) "/" container-rootfs-tar)))
+(define (container-export!)
+  "Tar the staging root into `container-image-tar', the build context."
+  (let ((tarball (string-append (getcwd) "/" container-image-tar)))
     (delete-file-recursively tarball)
     ;; Everything in the image is root's, as it is in a scratch file system:
     ;; the archive is read by a rootless build, which cannot own a file as any
     ;; account other than the one it maps to root.
     (run (list "tar" "--owner=0" "--group=0" "--numeric-owner"
                "-C" container-staging-dir "-cf" tarball
-               "app" "bin" "etc" "tmp"))
-    ;; The store paths go in under the names they have: they are what the load
-    ;; paths in `.guix-env' name, so the image's store is the shell's own.
-    (run (append (list "tar" "--owner=0" "--group=0" "--numeric-owner"
-                       "-f" tarball "-r" "-C" "/")
-                 (map (lambda (path)
-                        (if (string-prefix? "/" path)
-                            (substring path 1) path))
-                      closure)))))
+               "app" "bin" "etc" "tmp"))))
 
 (define (container-image)
-  "Build byggsteg's own Podman image from the pinned Guix environment.
+  "Build byggsteg's own Podman image on the pinned Guix profile.
 
-The image is the closure of the environment every other maak task runs in --
-`channels.scm' and `manifest.scm', plus the packages a container has none of
-(podman, git, coreutils, glibc-locales, gzip, tar, maak) -- with the checkout
-at `/app', a `/bin` of symlinks and `/app/serve' starting the server.  It is
-tagged `localhost/byggsteg:<version>' and `localhost/byggsteg:latest'.
+What the image is: the checkout at the commit that is checked out, a `/bin` of
+symlinks into the profile of `manifest.container.scm', `/app/.guix-env' naming
+that profile's load paths and `/app/serve' starting the server in them.  What it
+is not: the profile -- a gigabyte and a half of store paths the machine that
+runs the container already has, which `compose.yaml` mounts read-only at
+`/gnu/store`.  So a build is a few megabytes and a few seconds, and a release is
+a new image of the same size.
 
+It is tagged `localhost/byggsteg:<version>' and `localhost/byggsteg:latest'.
 Nothing a deployment owns is in it: `env.scm', `byggsteg.db' and the `prv/'
-directory are mounted at `/etc/byggsteg' by `compose.yaml', and the image
-points the server at the first two with BYGGSTEG_ENV and BYGGSTEG_DB."
+directory are mounted at `/etc/byggsteg` by `compose.yaml', and the image names
+the first two with BYGGSTEG_ENV and BYGGSTEG_DB."
   (let* ((environment (container-shell-environment))
          (profile (container-profile environment))
          (_ (unless profile
               (task-error "container-image: the pinned shell named no Guix profile"
-                          #:hint "Check `guix time-machine -C channels.scm -- shell -m manifest.scm -- env'.")))
-         (closure (string-split
-                   (string-trim-both
-                    (capture (~ "guix gc -R ~a" (shell-quote profile))))
-                   #\newline))
+                          #:hint "Check `guix time-machine -C channels.scm -- shell -m manifest.container.scm -- env'.")))
          (version (checkout-version ".")))
-    (log-info "Exporting ~a store path(s) of ~a into ~a."
-              (length closure) profile container-rootfs-tar)
+    (log-info "Building ~a:~a on ~a." container-image-name version profile)
+    (container-register-root profile)
     (container-stage-rootfs! profile environment)
-    (container-export-rootfs! closure)
+    (container-export!)
     (run (list "podman" "build" "-f" "Containerfile"
                "-t" (~ "~a:~a" container-image-name version)
                "-t" (~ "~a:latest" container-image-name)
                ".")
          #:verbose? #t)
     ;; The export is what the build was handed, not what a checkout keeps: the
-    ;; image is in Podman's storage.  Left in the tree it is gigabytes of the
-    ;; store and a second copy of the checkout under `tmp/' -- which is a second
-    ;; copy of the test suite, discovered as a suite of its own.
-    (delete-file-recursively container-rootfs-tar)
+    ;; image is in Podman's storage, and a copy of the checkout left under
+    ;; `tmp/' is a second copy of the test suite beside the first.
+    (delete-file-recursively container-image-tar)
     (delete-file-recursively container-staging-dir)
-    (log-info "Built ~a:~a and ~a:latest."
-              container-image-name version container-image-name)))
+    (log-info "Built ~a:~a (~a bytes) and ~a:latest."
+              container-image-name version
+              (string-trim-both
+               (capture (~ "podman image inspect --format '{{.Size}}' ~a:latest"
+                           container-image-name)))
+              container-image-name)))
+
 
 (define (import-production-database)
   "Import production env's database to local workspace via SSH/SCP"
