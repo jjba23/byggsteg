@@ -30,6 +30,7 @@
   #:use-module (kracht sql)
   #:use-module (sqlite3)
   #:use-module (ice-9 threads)
+  #:use-module (byggsteg preferences)
   #:use-module (byggsteg log)
   #:export (database-path sqlite-database-path
                           open-database
@@ -65,9 +66,19 @@
            #f)))
 
 (define (sqlite-database-path)
-  "Path of the byggsteg SQLite file: `db.name' from the Artanis configuration,
-with the `.db' suffix that Artanis' own sqlite3 connector appends."
+  "Path of the byggsteg SQLite file.
+
+The file a caller parameterised, or the one `BYGGSTEG_DB' names, or `db.name'
+from the Artanis configuration with the `.db' suffix that Artanis' own sqlite3
+connector appends.  The variable is read as the `maak' tasks that migrate and
+seed the database already read it, so a deployment whose server runs somewhere
+else -- a container, whose image carries the source and none of its data -- is
+pointed at its database once rather than in two places."
   (or (database-path)
+    (let ((named (database-file)))
+      (and (string? named)
+        (positive? (string-length named))
+        named))
     (let ((name (configured-database-name)))
       (if (and name
             (not (string-null? name)))

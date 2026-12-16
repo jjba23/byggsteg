@@ -46,7 +46,9 @@
                                log-stream-batch-size
                                worker-pause-seconds
                                search-result-limit
-                               activity-weeks))
+                               activity-weeks
+                               env-file
+                               database-file))
 
 ;;; Where a deployment keeps what is not in its database
 ;;;
@@ -69,6 +71,21 @@ means the deployment did not say, not that it wants to be called nothing."
 (define job-clone-location
   (make-parameter (deployment-setting "BYGGSTEG_JOB_CLONE"
                                       "/etc/byggsteg/job-clone/")))
+
+;; The file ENTRY loads as `(byggsteg env)': the keys byggsteg signs and
+;; encrypts its sessions with.  `env.scm' beside the server is where a
+;; deployment keeps it, and BYGGSTEG_ENV names another file -- which is what
+;; points a container, whose image carries the source and none of a
+;; deployment's secrets, at the copy it mounted.
+(define env-file
+  (make-parameter (deployment-setting "BYGGSTEG_ENV" "env.scm")))
+
+;; The SQLite file byggsteg's own data lives in.  Empty is "take it from the
+;; Artanis configuration" -- `db.name', which is `byggsteg.db' in the directory
+;; the server is started from -- and BYGGSTEG_DB names another file, the same
+;; way `maak migrate' and `maak create-user' already read it.
+(define database-file
+  (make-parameter (deployment-setting "BYGGSTEG_DB" "")))
 
 ;; Where the tarballs a job asks for as its artifacts are written.
 (define artifact-location

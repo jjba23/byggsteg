@@ -14,6 +14,7 @@
              ;; Put modules you want to be imported here
              ;; only for this file, not controllers/views
              (byggsteg errors)
+             (byggsteg preferences)
              (ice-9 threads)
              (artanis utils)
              (ice-9 i18n)
@@ -75,10 +76,13 @@
 
 (catch #t
        (lambda ()
-         (log-debug! "loading env.scm")
-         (load "env.scm"))
+         ;; `env.scm' beside the server unless the deployment named another file
+         ;; with BYGGSTEG_ENV: a container carries the source and none of a
+         ;; deployment's secrets, so it is pointed at the copy on the host.
+         (log-debug! "loading ~a" (env-file))
+         (load (env-file)))
        (lambda (key . args)
-         (log-warning! "error loading env.scm: ~a: ~a" key args)))
+         (log-warning! "error loading ~a: ~a: ~a" (env-file) key args)))
 
 ;; The pages for the statuses Artanis answers itself -- a 404 raised in the
 ;; router, a 400 it could not parse, a 500 out of a controller -- are given to
