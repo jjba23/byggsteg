@@ -1,0 +1,5 @@
+# The build context is the root file system `maak container-image' exported,
+# and nothing else: the source, the store closure and `/bin` are already inside
+# that tarball.
+*
+!byggsteg-rootfs.tar

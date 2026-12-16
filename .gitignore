@@ -22,3 +22,8 @@ README.html
 
 # Generated API reference and its rendered output.
 doc/
+
+# The root file system `maak container-image' exports for the image build.
+# It is the pinned Guix closure and the checkout, tarred; the image is the
+# build's product, this is only what `podman build' is handed.
+byggsteg-rootfs.tar
