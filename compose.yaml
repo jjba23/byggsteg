@@ -1,7 +1,8 @@
 # How byggsteg runs as a container, on the machine that hosts it.
 #
-# `maak container-image' builds the image; this brings it up with everything a
-# deployment owns kept outside it, in one directory:
+# `maak container-image' builds the image (and is the only thing that can:
+# the root file system it exports is the pinned Guix closure); this brings it
+# up with everything a deployment owns kept outside it, in one directory:
 #
 #   /srv/byggsteg/env.scm        the keys byggsteg signs its sessions with
 #   /srv/byggsteg/byggsteg.db    the runs, the users, the profiles
@@ -14,13 +15,16 @@
 # directories are the defaults under the same mount.  `/app/prv` in the image
 # is a symlink into it, so Artanis' session database lands beside the rest.
 #
+# The image is named rather than built here, so a new release is
+# `maak container-image` in its checkout and then `podman compose up -d`,
+# which replaces the container because the image under the tag changed.
+#
 # The port byggsteg listens on is the host's loopback (host.addr = 127.0.0.1,
 # host.port = 50002 in conf/production.conf), which is what a reverse proxy in
 # front of it connects to, so the container shares the host's network rather
 # than publishing a port.
 services:
   byggsteg:
-    build: .
     image: localhost/byggsteg:latest
     container_name: byggsteg
     restart: unless-stopped

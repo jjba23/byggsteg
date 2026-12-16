@@ -1193,6 +1193,12 @@ points the server at the first two with BYGGSTEG_ENV and BYGGSTEG_DB."
                "-t" (~ "~a:latest" container-image-name)
                ".")
          #:verbose? #t)
+    ;; The export is what the build was handed, not what a checkout keeps: the
+    ;; image is in Podman's storage.  Left in the tree it is gigabytes of the
+    ;; store and a second copy of the checkout under `tmp/' -- which is a second
+    ;; copy of the test suite, discovered as a suite of its own.
+    (delete-file-recursively container-rootfs-tar)
+    (delete-file-recursively container-staging-dir)
     (log-info "Built ~a:~a and ~a:latest."
               container-image-name version container-image-name)))
 
