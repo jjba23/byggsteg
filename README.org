@@ -171,6 +171,11 @@ thread of the same program.  See [[*Concurrency and the queue]].
   build its clone's image, bring its compose stack up and deploy the new
   version of it -- with Podman or Docker, named by the task or by the
   deployment.  See [[*Building in containers]].
+- *Packaged as a container.*  ~maak container-image~ builds byggsteg as a
+  Podman image -- the pinned Guix environment and the checkout -- and
+  ~compose.yaml~ runs it, with its keys, its database, the clones its jobs make
+  and the artifacts they collect kept outside the image, in one directory
+  mounted at ~/etc/byggsteg~.  See [[*Running it in a container]].
 - *Cross-platform.*  Runs anywhere Guile Scheme can run, and exposes web
   endpoints -- so it is accessible from a laptop, a phone, or a script.
 - *Free software.*  Licensed under the MIT License, documentation under the GNU
@@ -1096,7 +1101,7 @@ For running byggsteg yourself, you'll need to define and load a module called ~(
   "my-password")
 #+end_src
 
-The file is loaded by ~ENTRY~ when the server starts, so a change to it needs a restart. A test run does not need one: ~test/byggsteg/env.scm~ is the same module with values that are nobody's, and it is what the suite runs with (see [[*Running the test suite]]).
+The file is loaded by ~ENTRY~ when the server starts, so a change to it needs a restart.  It is ~env.scm~ in the directory the server is started from unless the deployment names another file with ~BYGGSTEG_ENV~ -- ~BYGGSTEG_ENV=/etc/byggsteg/env.scm~ -- which is what points a container, whose image carries the source and none of a deployment's secrets, at the copy on the host.  A test run does not need one: ~test/byggsteg/env.scm~ is the same module with values that are nobody's, and it is what the suite runs with (see [[*Running the test suite]]).
 
 ------------------
 
@@ -1118,7 +1123,7 @@ Be careful with it: it deletes whatever ~byggsteg.db~ is already there. To bring
 maak migrate
 #+end_src
 
-Both tasks act on ~byggsteg.db~ in the directory they are run from, which is the file a server started there uses (it is what ~db.name~ in ~conf/artanis.conf~ and ~conf/production.conf~ says). A deployment that keeps its database elsewhere names it in ~BYGGSTEG_DB~ -- ~BYGGSTEG_DB=/etc/byggsteg/byggsteg.db maak migrate~ -- and the server is pointed at it through its own ~db.name~.
+Both tasks act on ~byggsteg.db~ in the directory they are run from, which is the file a server started there uses (it is what ~db.name~ in ~conf/artanis.conf~ and ~conf/production.conf~ says). A deployment that keeps its database elsewhere names it in ~BYGGSTEG_DB~ -- ~BYGGSTEG_DB=/etc/byggsteg/byggsteg.db maak migrate~ -- and the server opens the same file: ~BYGGSTEG_DB~ is what the tasks and the server both read, and an empty value leaves ~db.name~ in the configuration in charge.
 
 A third task asks whether the two still agree, and writes nothing:
 
@@ -1251,6 +1256,39 @@ maak production-server
 Both are read once, when byggsteg starts, and an empty value is read as no value at all: ~BYGGSTEG_JOB_CLONE=~ leaves the default in place rather than naming a directory called nothing.
 
 The artifact directory belongs to byggsteg: its queue worker removes what the database no longer records (see [[*Artifacts]]). The same worker prunes the runs themselves once they have outlived their retention, which is 30 days by default; see [[*Retention]] before starting a deployment that has runs older than that. It also gives up the tag clones of the clone directory that no job will build again, keeping the newest two per project; see [[*The clones a deployment keeps]].
+
+------------------
+
+** Running it in a container
+
+Byggsteg is a Podman image as well as a checkout: the pinned Guix environment and the release's source, with `/app/serve` starting the server in it.  The image carries the code and none of what a deployment owns -- its keys, its database and the clones and tarballs its jobs make stay on the host -- so one image serves every deployment of the release it was built from.
+
+#+begin_src sh
+maak container-image
+#+end_src
+
+That exports the closure of the pinned environment (`channels.scm` and `manifest.scm`, plus what a container has none of: `podman`, `git`, `coreutils`, `glibc-locales`, `gzip`, `tar` and `maak`) and the checkout at the commit that is checked out, and builds `localhost/byggsteg:<version>` and `localhost/byggsteg:latest`.  `guix pack -f docker` cannot pack this manifest -- its profile holds two Guile versions, one of them propagated by `mutastructura` -- which is why the root file system is exported by the task and `Containerfile` only adds it.
+
+Everything a deployment owns lives in one directory, mounted at `/etc/byggsteg` (`compose.yaml` does it, and the image points the server at it):
+
+| File or directory | What it is                                                                                  |
+|-------------------+---------------------------------------------------------------------------------------------|
+| ~env.scm~         | the keys byggsteg signs its sessions with, named by ~BYGGSTEG_ENV~                          |
+| ~byggsteg.db~     | the runs, the users and the profiles, named by ~BYGGSTEG_DB~                                |
+| ~prv/~            | Artanis' own SQLite file, ~byggsteg.sqlite3~; `/app/prv` in the image is a symlink into it  |
+| ~job-clone/~      | the checkouts the jobs run in                                                               |
+| ~artifacts/~      | the tarballs the jobs collect                                                               |
+
+#+begin_src sh
+BYGGSTEG_DB=/srv/byggsteg/byggsteg.db maak init-db
+BYGGSTEG_DB=/srv/byggsteg/byggsteg.db maak create-user alice alice@example.org 'a-strong-password'
+# ... and the env.scm "Writing env.scm" describes, at /srv/byggsteg/env.scm
+podman compose up -d
+#+end_src
+
+`compose.yaml` runs the container on the host's network (`network_mode: host`), because the port byggsteg listens on -- `127.0.0.1:50002` in `conf/production.conf` -- is the host's loopback, which is where a reverse proxy in front of it connects.  A deployment that keeps its state elsewhere names that directory: `BYGGSTEG_STATE=/var/lib/byggsteg podman compose up -d`.  Compose itself is a provider Podman calls out to, so the machine needs one (`podman-compose` or `docker-compose`) for `podman compose` to run.
+
+A new release is a new image and a replaced container: `maak container-image` in the new checkout, then `podman compose up -d` -- which replaces the container because the image under the tag changed, and is what `container-compose` runs from a job (see [[*Building and deploying the containers a clone declares]]).  Migrations stay the host's business, as they were: `BYGGSTEG_DB=/srv/byggsteg/byggsteg.db maak migrate` in a checkout runs `mutastructura` against the same file the container reads.  The image carries `maak` for the jobs that run inside it, but not the pinned Guix shell a `maak` task that runs `guix time-machine` needs, so a job whose target is one of this project's own `maak` tasks wants the host rather than the container.
 
 ------------------
 
@@ -1415,7 +1453,7 @@ otherwise.
 
 The knobs byggsteg's worker and pages are tuned with are parameters in ~lib/byggsteg/preferences.scm~, each with a comment saying what it does: how many jobs run at once (~job-concurrency~), how long a run is kept (~job-retention-days~), how much a page of search results holds (~search-result-limit~), how many weeks the activity page draws (~activity-weeks~), and the rest. A deployment that wants different numbers changes them there, or sets them from its own code before the server starts.
 
-The two things a deployment has to be able to move -- where the clones are made and where the tarballs are written -- are read from the environment as well, as are the public address of the deployment (~BYGGSTEG_PUBLIC_URL~) and the database the command-line tasks act on (~BYGGSTEG_DB~).
+The two things a deployment has to be able to move -- where the clones are made and where the tarballs are written -- are read from the environment as well, as are the public address of the deployment (~BYGGSTEG_PUBLIC_URL~), the file the server loads as ~(byggsteg env)~ (~BYGGSTEG_ENV~) and the database the server and the command-line tasks act on (~BYGGSTEG_DB~).  Those two are what point a container at what it mounted; see [[*Running it in a container]].
 
 How a job that names an image is built is read the same way: ~BYGGSTEG_CONTAINER_RUNTIME~, ~BYGGSTEG_CONTAINER_USER~, ~BYGGSTEG_CONTAINER_IMAGE~ and ~BYGGSTEG_CONTAINER_NETWORK~ are the parameters ~job-container-runtime~, ~job-container-user~, ~job-container-image~ and ~job-container-network~, and their defaults are "auto", "the user byggsteg runs as", "no default image" and "the runtime's own network". See [[*Building in containers]].
 
