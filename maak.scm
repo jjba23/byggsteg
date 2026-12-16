@@ -1116,10 +1116,6 @@ asks for by name is found in GUIX_LOCPATH."
 # `env.scm', `byggsteg.db', the `prv/' Artanis opens its own SQLite file from,
 # the clones the jobs run in and the artifacts they collect.
 set -eu
-if [ ! -d /gnu/store ]; then
-  echo 'byggsteg: /gnu/store is not mounted; run the container with -v /gnu/store:/gnu/store:ro' >&2
-  exit 1
-fi
 mkdir -p /etc/byggsteg/prv /etc/byggsteg/job-clone /etc/byggsteg/artifacts
 set -a
 . /app/.guix-env
@@ -1214,6 +1210,10 @@ the first two with BYGGSTEG_ENV and BYGGSTEG_DB."
               (task-error "container-image: the pinned shell named no Guix profile"
                           #:hint "Check `guix time-machine -C channels.scm -- shell -m manifest.container.scm -- env'.")))
          (version (checkout-version ".")))
+    ;; The image is of the commit, not of the tree: a reader who has just
+    ;; edited something is told before the container runs the old code.
+    (when (git:git-dirty?)
+      (log-info "The worktree has changes; the image carries the commit, not them."))
     (log-info "Building ~a:~a on ~a." container-image-name version profile)
     (container-register-root profile)
     (container-stage-rootfs! profile environment)

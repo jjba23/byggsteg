@@ -42,7 +42,8 @@
                         guile-fibers-1.4
                         guile-uuid))
              (gnu packages time)
-             (gnu packages version-control)
+             ((gnu packages version-control)
+              #:select (git-minimal))
              (jointhefreeworld packages applications)
              (jointhefreeworld packages guile))
 
@@ -76,7 +77,9 @@
        ;; (the UTF-8 locales, not the whole archive) and the Podman client a
        ;; job's build reaches the machine's API socket with.
        coreutils
-       git
+       ;; git without the perl and python bindings and the docs: what a clone
+       ;; step runs, at a third of the closure.
+       git-minimal
        tar
        gzip
        time
