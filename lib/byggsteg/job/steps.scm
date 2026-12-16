@@ -498,10 +498,16 @@ thing this machine keeps running."
                      #:env env)))
 
 (define* (git-details-step #:key project branch-name)
+  "Describe the commit the job built: its message and the files it changed.
+
+`git show' rather than a range: `HEAD^..HEAD' needs the commit to have a
+parent, and the first commit of a branch -- the only one a project has until
+it has two -- has none, so git answered a usage error that failed the step and
+every job of such a project with it."
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name)))
     (do-in-clone-dir clone-dir
-                     '("git log --name-status HEAD^..HEAD"))))
+                     '("git show --name-status HEAD"))))
 
 (define* (sys-details-step #:key project branch-name)
   (let* ((clone-dir (string-append (job-clone-location) project "/"
