@@ -90,6 +90,17 @@ stopped here comes back to a queue that does not still hold this job."
           (log-warning! "restarting byggsteg: ~a" command)
           ($ command) command) #f)))
 
+(define (container-task-runtime task)
+  "The container runtime TASK's prefix names, or #f for the deployment's.
+
+`podman-build' and `docker-build' name the runtime to build with;
+`container-build' takes the one `BYGGSTEG_CONTAINER_RUNTIME' names, as the
+bare target spellings take the checkout's runner."
+  (cond
+    ((string-prefix? "podman-" task) 'podman)
+    ((string-prefix? "docker-" task) 'docker)
+    (else #f)))
+
 (define* (run-pipeline-task #:key project
                             branch-name
                             task
@@ -100,10 +111,11 @@ stopped here comes back to a queue that does not still hold this job."
   "Run TASK for the job whose project is PROJECT, and answer a step result.
 
 A task is one of the names `(byggsteg job tasks)' lists, or any other
-name, which is run as a target in the clone.  Three names are done by
+name, which is run as a target in the clone.  Some names are done by
 the worker itself rather than by a runner -- `byggsteg-version',
-`trivial', and the restart -- because they are not a command in a
-clone: they stop and start services, or run the commands the job wrote.
+`trivial', the restart, and the container tasks -- because they are not
+a command in a clone: they stop and start services, run the commands the
+job wrote, or build and bring up the containers the clone declares.
 Everything else is a target, and the runner is the checkout's choice or
 the task's prefix."
   (cond
@@ -151,6 +163,30 @@ the task's prefix."
                    #:cmds trivial-cmds
                    #:env env
                    #:image image))
+
+    ;; The containers a clone declares: the image it builds, the stack its
+    ;; compose file brings up, or that stack built again and brought up,
+    ;; which is a deploy.  Like the deploy and restart tasks these act on
+    ;; the machine, so a job that names an `image' for its tests still
+    ;; builds and deploys on the host.
+    ((member task '("container-build" "podman-build" "docker-build"))
+     (container-build-step #:project project
+                           #:branch-name branch-name
+                           #:env env
+                           #:runtime (container-task-runtime task)))
+
+    ((member task '("container-compose" "podman-compose" "docker-compose"))
+     (container-compose-step #:project project
+                             #:branch-name branch-name
+                             #:env env
+                             #:runtime (container-task-runtime task)))
+
+    ((member task '("container-deploy" "podman-deploy" "docker-deploy"))
+     (container-compose-step #:project project
+                             #:branch-name branch-name
+                             #:env env
+                             #:runtime (container-task-runtime task)
+                             #:build? #t))
 
     ;; Everything else is a target in the clone -- a known one, or one
     ;; the project invented.  A name nobody has heard of is not a

@@ -36,8 +36,9 @@
 ;;             wants to be explicit has to be able to find the name.
 ;;
 ;;   machine   act on the machine byggsteg runs on rather than on the
-;;             checkout: deploy it, restart a GNU Shepherd service, or
-;;             update byggsteg itself.
+;;             checkout: deploy it, restart a GNU Shepherd service,
+;;             update byggsteg itself, or build and bring up the
+;;             containers the clone declares.
 ;;
 ;;   anything  run the commands the job wrote: `trivial'.
 ;;
@@ -102,8 +103,9 @@
 ;;; ====== The machine, and anything ======
 ;;;
 ;;; These are not targets: they are done by the worker itself, through
-;;; `sudo herd' and `sudo maak deploy', and a job asking for one is not
-;;; asking for a command to be run in a clone.  Their readings say so.
+;;; `sudo herd', `sudo maak deploy' or a container runtime, and a job
+;;; asking for one is not asking for a command to be run in a clone.
+;;; Their readings say so.
 
 (define-public machine-task-readings
   '(("deploy" .
@@ -115,7 +117,26 @@
     ("pull-and-restart" .
      "Git pull, and restart the wanted GNU Shepherd service")
     ("byggsteg-version" .
-     "Update byggsteg's own clone, and restart its GNU Shepherd daemon")))
+     "Update byggsteg's own clone, and restart its GNU Shepherd daemon")
+    ;; The containers a clone declares: built from its Containerfile or
+    ;; Dockerfile, brought up with its compose file, or deployed -- built
+    ;; again and brought up -- on the machine byggsteg runs on.  The bare
+    ;; names take the deployment's runtime (`BYGGSTEG_CONTAINER_RUNTIME'),
+    ;; and the two prefixes name podman and docker instead.
+    ("container-build" .
+     "Build the job's clone into an image with the deployment's runtime")
+    ("podman-build" . "Build the job's clone into an image with Podman")
+    ("docker-build" . "Build the job's clone into an image with Docker")
+    ("container-compose" .
+     "Bring the job's clone up with the deployment's container runtime")
+    ("podman-compose" . "Bring the job's clone up with Podman Compose")
+    ("docker-compose" . "Bring the job's clone up with Docker Compose")
+    ("container-deploy" .
+     "Build the job's clone again and bring its containers up, with the deployment's runtime")
+    ("podman-deploy" .
+     "Build the job's clone again and bring its containers up with Podman")
+    ("docker-deploy" .
+     "Build the job's clone again and bring its containers up with Docker")))
 
 (define-public anything-task-readings
   '(("trivial" .

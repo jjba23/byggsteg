@@ -101,7 +101,10 @@ the same reading wherever the run was started."
 
 (define advertised-machine-tasks
   '("deploy" "maak-deploy" "make-deploy" "restart"
-    "pull-and-deploy" "pull-and-restart" "byggsteg-version"))
+    "pull-and-deploy" "pull-and-restart" "byggsteg-version"
+    "container-build" "podman-build" "docker-build"
+    "container-compose" "podman-compose" "docker-compose"
+    "container-deploy" "podman-deploy" "docker-deploy"))
 
 (define (advertised-tasks)
   "The task names this deployment answers with, in the order it answers them."

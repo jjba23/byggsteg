@@ -186,6 +186,18 @@
                              #:got names
                              #:name "The list is the groups, in the order they are read in"))
 
+         (test "The container tasks are advertised, with both runtimes"
+               (assert-true (and (every (lambda (name)
+                                          (member name machine-names))
+                                        '("container-build" "podman-build"
+                                          "docker-build"
+                                          "container-compose" "podman-compose"
+                                          "docker-compose"
+                                          "container-deploy" "podman-deploy"
+                                          "docker-deploy"))
+                                 #t)
+                            #:name "each container task is part of the machine family"))
+
          (test "Every target can also be asked for by runner"
                (assert-true (and (every (lambda (name)
                                           (every (lambda (runner)

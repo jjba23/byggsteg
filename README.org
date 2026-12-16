@@ -167,8 +167,10 @@ thread of the same program.  See [[*Concurrency and the queue]].
   rootless, with the clone and the Docker API socket mounted where the build
   expects them -- and a job that names none runs on the machine.  Which runtime
   it is, and which account owns the containers, is the deployment's answer;
-  testcontainers works by finding the socket you already have.  See
-  [[*Building in containers]].
+  testcontainers works by finding the socket you already have.  A job can also
+  build its clone's image, bring its compose stack up and deploy the new
+  version of it -- with Podman or Docker, named by the task or by the
+  deployment.  See [[*Building in containers]].
 - *Cross-platform.*  Runs anywhere Guile Scheme can run, and exposes web
   endpoints -- so it is accessible from a laptop, a phone, or a script.
 - *Free software.*  Licensed under the MIT License, documentation under the GNU
@@ -297,8 +299,11 @@ These are not run in a clone, because what they do is to the machine: they resta
 | ~restart~, ~pull-and-restart~                | restart the GNU Shepherd service the project runs as      |
 | ~pull-and-deploy~                            | ~sudo make deploy~ -- kept for jobs written before ~deploy~ |
 | ~byggsteg-version~                           | update byggsteg's own clone and restart its Shepherd daemon |
+| ~container-build~, ~podman-build~, ~docker-build~ | build the clone's image, with the deployment's runtime or the one named |
+| ~container-compose~, ~podman-compose~, ~docker-compose~ | bring the clone's compose stack up          |
+| ~container-deploy~, ~podman-deploy~, ~docker-deploy~ | build the clone's images again and bring its containers up |
 
-The clone is pulled by the job's own clone step before any task runs, which is why ~restart~ and ~pull-and-restart~ are one command and why ~pull-and-deploy~ does not pull twice.  ~restart~ enables the service before restarting it, so the first job after a daemon is added to a deployment's configuration starts it.
+The clone is pulled by the job's own clone step before any task runs, which is why ~restart~ and ~pull-and-restart~ are one command and why ~pull-and-deploy~ does not pull twice.  ~restart~ enables the service before restarting it, so the first job after a daemon is added to a deployment's configuration starts it.  What the container tasks read from the clone, and what deploying a new version of a stack is, is [[*Building and deploying the containers a clone declares][below]].
 
 *** Anything
 
@@ -1290,6 +1295,34 @@ maak container-check
 #+end_src
 
 Nothing is started by it: ~container-check~ prints the reading and the command a build would run.
+
+*** Building and deploying the containers a clone declares
+
+The same runtime that runs a job's commands can build the clone's own image and bring its containers up. Three tasks ask for it, and each reads the clone's files rather than a configuration of its own:
+
+| Task                                              | What it runs                                                          |
+|---------------------------------------------------+-----------------------------------------------------------------------|
+| ~container-build~, ~podman-build~, ~docker-build~ | ~build -t localhost/<project>:<branch> -f <Containerfile or Dockerfile> .~ |
+| ~container-compose~, ~podman-compose~, ~docker-compose~ | ~compose -f <compose file> up -d~                               |
+| ~container-deploy~, ~podman-deploy~, ~docker-deploy~ | ~compose -f <compose file> up -d --build~                          |
+
+The bare ~container-~ names take the deployment's runtime (~BYGGSTEG_CONTAINER_RUNTIME~), and the ~podman-~ and ~docker-~ spellings name one instead, the way ~make-test~ names Make.  The build file is the clone's own ~Containerfile~ or ~Dockerfile~, and the compose file is its ~compose.yaml~, ~compose.yml~, ~docker-compose.yaml~ or ~docker-compose.yml~; both commands run in the clone, so the paths they name are the clone's.  When the deployment named ~BYGGSTEG_CONTAINER_USER~, the runtime is run as that account, as it is for a build.
+
+What ~container-build~ leaves is an image in the machine's own store, tagged ~localhost/<project>:<branch>~ -- a branch name with a slash in it is written with dashes, since a tag is one word.  Nothing is pushed to a registry: a job that ships an image does that itself, in a command it writes.
+
+Deploying a new version of a stack is a job that ends with ~container-deploy~:
+
+#+begin_src scheme
+(lambda ()
+  `((project . "wikimusic-api")
+    (branch-name . "trunk")
+    (task . ("maak-test" "container-deploy"))
+    (clone-url . "https://codeberg.org/jjba23/wikimusic-api")))
+#+end_src
+
+The clone is brought to the branch's tip by the job's own clone step, the images the compose file builds are built again from the clone as it stands, and compose recreates the containers whose image changed and leaves the ones that did not running.  A clone that keeps no compose file is refused in the job's log rather than started empty-handed, and so is a clone with no build file when a build is asked for, and a machine with no runtime at all.
+
+Like the deploy and restart tasks these act on the machine rather than inside the job's ~image~, so a pipeline can test in one image and deploy its stack on the host in the same run.
 
 *** testcontainers, and the Docker API socket
 

@@ -30,6 +30,8 @@
                         deploy-step
                         restart-step
                         pull-and-deploy-step
+                        container-build-step
+                        container-compose-step
                         git-details-step
                         sys-details-step
                         clone-repo-step
@@ -458,6 +460,41 @@ a Makefile asked for Make with it."
                                    branch-name)))
     (do-in-clone-dir clone-dir
                      '("sudo make deploy")
+                     #:env env)))
+
+(define* (container-build-step #:key project branch-name (env #f) (runtime #f))
+  "Build the job's clone into an image, tagged for the project and branch.
+
+The build is run where byggsteg runs and not inside the job's own `image':
+it is this machine's runtime and its image store the image is built into.
+Nothing is pushed -- a job that ships an image does that itself, in a command
+it writes -- so what this leaves is a new image under
+`localhost/<project>:<branch>' on the machine that built it."
+  (let* ((clone-dir (string-append (job-clone-location) project "/"
+                                   branch-name))
+         (tag (container-image-tag project branch-name)))
+    (do-in-clone-dir clone-dir
+                     (list (container-build-command tag clone-dir
+                                                    #:runtime runtime))
+                     #:env env)))
+
+(define* (container-compose-step #:key project branch-name
+                                 (env #f)
+                                 (runtime #f)
+                                 (build? #f))
+  "Bring the job's clone's compose stack up, on this machine.
+
+With BUILD?, the images the clone's compose file builds are built again from
+the clone as it stands: that is a deploy, and the containers whose image
+changed are the new version.  Like the other machine tasks it is run where
+byggsteg runs rather than inside the job's `image', because a stack is a
+thing this machine keeps running."
+  (let* ((clone-dir (string-append (job-clone-location) project "/"
+                                   branch-name)))
+    (do-in-clone-dir clone-dir
+                     (list (container-compose-command clone-dir
+                                                      #:runtime runtime
+                                                      #:build? build?))
                      #:env env)))
 
 (define* (git-details-step #:key project branch-name)

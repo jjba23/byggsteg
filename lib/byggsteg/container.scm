@@ -74,6 +74,11 @@
             container-arguments
             container-available?
             container-description
+            container-build-file
+            container-compose-file
+            container-image-tag
+            container-build-command
+            container-compose-command
             find-executable
             shell-quote))
 
@@ -375,6 +380,46 @@ accent is a log nobody can read."
                              "-lc" command))))
     base))
 
+(define (container-run-as runtime program arguments)
+  "Return the shell string that runs PROGRAM with ARGUMENTS as the runtime's user.
+
+When the deployment named BYGGSTEG_CONTAINER_USER and byggsteg is not
+already that user, the runtime is started through `sudo -u': the
+container is then that user's, and no part of it borrows the daemon's
+privileges.  The environment is passed to the runtime explicitly for the
+same reason -- sudo resets it, and HOME and XDG_RUNTIME_DIR are what tell
+a rootless podman where its storage and its runtime directory are.
+
+The answer is a string because that is what a step hands to `bash -c':
+a command announces itself in the job's log, and the log should show the
+whole of what ran, including which runtime it ran."
+  (let* ((identity (container-user-identity))
+         (user (car identity))
+         (program (or (find-executable program) program)))
+    (string-join
+     (map shell-quote
+          (append (if (and user (not (= (getuid) (cadr identity))))
+                      (list "sudo" "-u" user "--" "env"
+                            (format #f "HOME=~a"
+                                    (or (passwd:dir (getpwnam user)) "/"))
+                            (format #f "XDG_RUNTIME_DIR=~a"
+                                    (format #f "/run/user/~a"
+                                            (cadr identity)))
+                            ;; The runtime finds its helpers through PATH --
+                            ;; `newuidmap' and `newgidmap', which a rootless
+                            ;; podman runs to map the subuids it was given.
+                            ;; `sudo' resets it, and a reset PATH can leave
+                            ;; them out (or find a copy that is not setuid),
+                            ;; which fails the namespace setup.  The PATH the
+                            ;; daemon was started with is the one that already
+                            ;; works for it.
+                            (format #f "PATH=~a"
+                                    (or (getenv "PATH")
+                                        "/usr/local/bin:/usr/bin:/bin")))
+                      '())
+                  (cons program arguments)))
+     " ")))
+
 (define* (container-command command
                             #:key
                             image
@@ -384,55 +429,124 @@ accent is a log nobody can read."
                             (runtime (container-runtime)))
   "Return the shell command that runs COMMAND in IMAGE.
 
-The answer is a string because that is what a step hands to `bash -c':
-a command announces itself in the job's log, and the log should show the
-whole of what ran, including which image it ran in.
-
-When the deployment named BYGGSTEG_CONTAINER_USER and byggsteg is not
-already that user, the runtime is started through `sudo -u': the
-container is then that user's, and no part of it borrows the daemon's
-privileges.  `env' is passed to the runtime explicitly for the same
-reason -- sudo resets the environment, and HOME and XDG_RUNTIME_DIR are
-what tell a rootless podman where its storage and its runtime
-directory are."
+A job that names no image -- or a deployment with no runtime -- runs
+COMMAND on the machine, unchanged."
   (if (or (eq? runtime 'none)
           (not (string? image))
           (string-null? image))
       command
-      (let* ((identity (container-user-identity))
-             (user (car identity))
-             (program (or (find-executable
-                           (or (container-program runtime) "podman"))
-                          (container-program runtime)
-                          "podman"))
-             (arguments (container-arguments runtime image command
+      (container-run-as runtime
+                        (or (container-program runtime) "podman")
+                        (container-arguments runtime image command
                                              #:workdir workdir
                                              #:env env
-                                             #:volume? volume?)))
-        (string-join
-         (map shell-quote
-              (append (if (and user (not (= (getuid) (cadr identity))))
-                          (list "sudo" "-u" user "--" "env"
-                                (format #f "HOME=~a"
-                                        (or (passwd:dir (getpwnam user)) "/"))
-                                (format #f "XDG_RUNTIME_DIR=~a"
-                                        (format #f "/run/user/~a"
-                                                (cadr identity)))
-                                ;; The runtime finds its helpers through
-                                ;; PATH -- `newuidmap' and `newgidmap',
-                                ;; which a rootless podman runs to map the
-                                ;; subuids it was given.  `sudo' resets it,
-                                ;; and a reset PATH can leave them out (or
-                                ;; find a copy that is not setuid), which
-                                ;; fails the namespace setup.  The PATH the
-                                ;; daemon was started with is the one that
-                                ;; already works for it.
-                                (format #f "PATH=~a"
-                                        (or (getenv "PATH")
-                                            "/usr/local/bin:/usr/bin:/bin")))
-                          '())
-                      (cons program arguments)))
-         " "))))
+                                             #:volume? volume?))))
+
+;;; ====== Building, bringing up and deploying what a clone keeps ======
+;;;
+;;; The other half of the runtime's business: not where a job's commands run,
+;;; but the images and the stacks a clone builds and brings up.  Each command
+;;; is read from a file the clone keeps -- a Containerfile or a Dockerfile to
+;;; build, a compose file to bring up -- so a project says what it has rather
+;;; than asking byggsteg to have heard of it, the way a runner is chosen.
+;;;
+;;; The commands name those files relatively, because a step runs them in the
+;;; clone (`do-in-clone-dir' in `(byggsteg job steps)'), and an absolute path
+;;; would put the deployment's directory layout into what a job logs.
+
+(define container-build-files
+  '("Containerfile" "Dockerfile"))
+
+(define container-compose-files
+  '("compose.yaml" "compose.yml" "docker-compose.yaml" "docker-compose.yml"))
+
+(define (file-in-directory directory names)
+  "Return the first of NAMES that is a file in DIRECTORY, or #f."
+  (and (string? directory)
+       (find (lambda (name)
+               (file-exists? (string-append directory "/" name)))
+             names)))
+
+(define (container-build-file directory)
+  "Return the build file (Containerfile or Dockerfile) DIRECTORY keeps, or #f."
+  (file-in-directory directory container-build-files))
+
+(define (container-compose-file directory)
+  "Return the compose file DIRECTORY keeps, or #f."
+  (file-in-directory directory container-compose-files))
+
+(define (container-image-tag project branch-name)
+  "Return the tag an image built from PROJECT's BRANCH-NAME clone is given.
+
+`localhost/' names the machine's own image store, which is where an image
+that is not pushed lives.  A branch name with a slash in it -- `feature/x' --
+is not one word of a tag, so the slashes become dashes."
+  (format #f "localhost/~a:~a"
+          project
+          (string-map (lambda (character)
+                        (if (char=? character #\/) #\- character))
+                      branch-name)))
+
+(define (container-refusal message)
+  "Return the shell command that says MESSAGE and fails the step.
+
+A task with nothing it can do -- a clone that keeps no build file, a runtime
+the machine does not have -- says why in byggsteg's words in the job's log,
+rather than letting the shell answer with `command not found'."
+  (format #f "echo ~a >&2; exit 1"
+          (shell-quote (string-append "byggsteg: " message))))
+
+(define (no-runtime-refusal)
+  (container-refusal
+   "no container runtime found; set BYGGSTEG_CONTAINER_RUNTIME to podman or docker"))
+
+(define* (container-build-command tag clone-dir
+                                  #:key runtime)
+  "Return the shell command that builds CLONE-DIR's image as TAG.
+
+The build file is the clone's own and the context is the clone, so a build
+sees exactly what the job cloned.  Nothing is pushed or deployed: this makes
+an image and names it.  RUNTIME is the one to build with, or #f for the
+deployment's."
+  (let ((file (container-build-file clone-dir))
+        (runtime (or runtime (container-runtime))))
+    (cond
+      ((eq? runtime 'none)
+       (no-runtime-refusal))
+      ((not file)
+       (container-refusal
+        (format #f "the clone keeps no Containerfile or Dockerfile, so there is nothing to build in ~a"
+                clone-dir)))
+      (else
+       (container-run-as runtime
+                         (container-program runtime)
+                         (list "build" "-t" tag "-f" file "."))))))
+
+(define* (container-compose-command clone-dir
+                                    #:key
+                                    runtime
+                                    (build? #f))
+  "Return the shell command that brings CLONE-DIR's compose stack up.
+
+The compose file is the clone's own.  With BUILD?, the images it builds are
+built again from the clone as it stands -- which is what a deploy is: the
+new version of every container whose image changed is started, and the
+containers that did not change are left running.  RUNTIME is the one to
+bring it up with, or #f for the deployment's."
+  (let ((file (container-compose-file clone-dir))
+        (runtime (or runtime (container-runtime))))
+    (cond
+      ((eq? runtime 'none)
+       (no-runtime-refusal))
+      ((not file)
+       (container-refusal
+        (format #f "the clone keeps no compose file (compose.yaml, compose.yml, docker-compose.yaml or docker-compose.yml) in ~a"
+                clone-dir)))
+      (else
+       (container-run-as runtime
+                         (container-program runtime)
+                         (append (list "compose" "-f" file "up" "-d")
+                                 (if build? '("--build") '())))))))
 
 ;;; ====== Saying what will happen ======
 

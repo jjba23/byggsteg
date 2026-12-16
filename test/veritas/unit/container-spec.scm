@@ -31,6 +31,7 @@
   #:use-module (byggsteg container)
   #:use-module (byggsteg preferences)
   #:use-module (byggsteg job steps)
+  #:use-module (byggsteg job pipeline)
   #:use-module (ice-9 format)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
@@ -82,6 +83,92 @@ not with the quotes."
 
 (define podman-command (command-image))
 (define docker-command (command-image #:runtime 'docker))
+
+(define (word-after command word)
+  "The word immediately after WORD in COMMAND, or #f."
+  (let loop ((words (word-list-in command)))
+    (cond
+      ((or (null? words) (null? (cdr words))) #f)
+      ((string=? (car words) word) (cadr words))
+      (else (loop (cdr words))))))
+
+;;; ====== A throwaway clone to build and bring up ======
+;;;
+;;; The readings of a build, a compose and a deploy read the clone's own files
+;;; (a Containerfile or a Dockerfile, a compose file) and run a runtime; a
+;;; runtime that only says what it was asked is enough to check that the words
+;;; are the ones a deployment would run, and needs no podman installed.
+
+(define spec-root
+  (format #f "/tmp/byggsteg-container-spec-~a" (getpid)))
+
+(define build-clone
+  (format #f "~a/build-project/trunk" spec-root))
+
+(define docker-clone
+  (format #f "~a/docker-project/trunk" spec-root))
+
+(define bare-clone
+  (format #f "~a/bare-project/trunk" spec-root))
+
+(define fake-bin (format #f "~a/bin" spec-root))
+
+(define (write-text path text)
+  (call-with-output-file path
+    (lambda (port) (display text port))))
+
+(define (make-executable path text)
+  (write-text path text)
+  (chmod path #o755))
+
+(unless (file-exists? build-clone)
+  (for-each (lambda (dir) (mkdir dir))
+            (list spec-root
+                  (dirname build-clone)
+                  build-clone
+                  (dirname docker-clone)
+                  docker-clone
+                  (dirname bare-clone)
+                  bare-clone
+                  fake-bin))
+  ;; One clone with a Containerfile and a compose file, one with a Dockerfile
+  ;; and no compose file, and one with neither.
+  (write-text (format #f "~a/Containerfile" build-clone) "FROM scratch\n")
+  (write-text (format #f "~a/compose.yaml" build-clone)
+              "services: {}\n")
+  (write-text (format #f "~a/Dockerfile" docker-clone) "FROM scratch\n")
+  (for-each (lambda (program)
+              (make-executable (format #f "~a/~a" fake-bin program)
+                               (format #f "#!/bin/sh\necho ~a-ran \"$@\"\n"
+                                       program)))
+            '("podman" "docker")))
+
+;; The throwaway runtime first, so a reading finds it rather than whatever the
+;; machine has installed; the rest of the PATH is kept, since the command is
+;; run by `bash' and `echo' like any other.
+(define spec-path
+  (string-append fake-bin ":" (or (getenv "PATH") "/usr/bin:/bin")))
+
+(define (with-fake-runtime thunk)
+  "Call THUNK with the throwaway runtime first on the PATH."
+  (let ((saved (getenv "PATH")))
+    (dynamic-wind
+     (lambda () (setenv "PATH" spec-path))
+     thunk
+     (lambda () (setenv "PATH" saved)))))
+
+(define* (run-container-task #:key task (project "build-project"))
+  "Run TASK in PROJECT's clone through the pipeline, and answer its step."
+  (parameterize ((job-clone-location (string-append spec-root "/")))
+    (run-pipeline-task #:project project
+                       #:branch-name "trunk"
+                       #:task task)))
+
+(define (container-task-output task)
+  "The output of running TASK in the throwaway clone, with the throwaway runtime."
+  (with-fake-runtime
+      (lambda ()
+        (step-result-stdout (run-container-task #:task task)))))
 
 (define container-suite
   (suite "Container Suite"
@@ -275,7 +362,162 @@ not with the quotes."
                  (assert-true (any (lambda (word)
                                      (string-prefix? "PATH=" word))
                                    (word-list-in command))
-                              #:name "and the PATH the daemon was started with")))))
+                              #:name "and the PATH the daemon was started with")))
+
+         (test "A clone's image is built from the file the clone keeps"
+               (let ((words (with-fake-runtime
+                                (lambda ()
+                                  (word-list-in
+                                   (container-build-command
+                                    "localhost/build-project:trunk"
+                                    build-clone
+                                    #:runtime 'podman))))))
+                 (assert-true (string-suffix? "/podman" (car words))
+                              #:name "the runtime found on PATH builds it, by full path")
+                 (assert-equal #:expect "build"
+                               #:got (cadr words)
+                               #:name "the subcommand is a build")
+                 (assert-equal #:expect "localhost/build-project:trunk"
+                               #:got (word-after (string-join words " ")
+                                                 "-t")
+                               #:name "the image is tagged with the tag it was given")
+                 (assert-equal #:expect "Containerfile"
+                               #:got (word-after (string-join words " ")
+                                                 "-f")
+                               #:name "and built from the clone's own Containerfile"))
+               (assert-equal #:expect "Dockerfile"
+                             #:got (with-fake-runtime
+                                       (lambda ()
+                                         (word-after
+                                          (container-build-command
+                                           "localhost/docker-project:trunk"
+                                           docker-clone
+                                           #:runtime 'podman)
+                                          "-f")))
+                             #:name "a clone that keeps a Dockerfile is built from it")
+               (assert-true (with-fake-runtime
+                                (lambda ()
+                                  (string-suffix?
+                                   "/docker"
+                                   (car (word-list-in
+                                         (container-build-command
+                                          "localhost/build-project:trunk"
+                                          build-clone
+                                          #:runtime 'docker))))))
+                            #:name "and docker builds when docker is the runtime"))
+
+         (test "A clone with nothing to build says so"
+               (let ((command (container-build-command "localhost/bare:trunk"
+                                                       bare-clone
+                                                       #:runtime 'podman)))
+                 (assert-true (and (string-contains command "Containerfile") #t)
+                              #:name "the refusal names the file that is missing")
+                 (assert-true (and (string-contains command "exit 1") #t)
+                              #:name "and fails the step")))
+
+         (test "The compose file the clone keeps is what is brought up"
+               (let ((command (with-fake-runtime
+                                  (lambda ()
+                                    (container-compose-command
+                                     build-clone
+                                     #:runtime 'podman)))))
+                 (assert-true (string-suffix? "/podman" (car (word-list-in command)))
+                              #:name "the runtime's own compose front end is used")
+                 (assert-equal #:expect "compose"
+                               #:got (cadr (word-list-in command))
+                               #:name "through the compose subcommand")
+                 (assert-equal #:expect "compose.yaml"
+                               #:got (word-after command "-f")
+                               #:name "the clone's compose file is named")
+                 (assert-equal #:expect "up"
+                               #:got (word-before command "-d")
+                               #:name "the stack is brought up")
+                 (assert-false (has-word? command "--build")
+                               #:name "and nothing is rebuilt by it"))
+               (assert-true (with-fake-runtime
+                                (lambda ()
+                                  (string-suffix?
+                                   "/docker"
+                                   (car (word-list-in
+                                         (container-compose-command
+                                          build-clone
+                                          #:runtime 'docker))))))
+                            #:name "docker compose is the same words with docker"))
+
+         (test "A deploy builds the new images and brings the stack up"
+               (let ((command (container-compose-command build-clone
+                                                         #:runtime 'podman
+                                                         #:build? #t)))
+                 (assert-true (has-word? command "--build")
+                              #:name "the images are built from the clone as it stands")
+                 (assert-true (has-word? command "-d")
+                              #:name "and the containers are left running")))
+
+         (test "A clone with no compose file has nothing to deploy"
+               (let ((command (container-compose-command docker-clone
+                                                         #:runtime 'podman)))
+                 (assert-true (and (string-contains command "compose") #t)
+                              #:name "the refusal names the file that is missing")
+                 (assert-true (and (string-contains command "exit 1") #t)
+                              #:name "and fails the step")))
+
+         (test "No runtime is said plainly rather than run as a shell error"
+               (let ((command (container-build-command
+                               "localhost/build-project:trunk"
+                               build-clone
+                               #:runtime 'none)))
+                 (assert-true (and (string-contains command
+                                                    "BYGGSTEG_CONTAINER_RUNTIME")
+                                   #t)
+                              #:name "the refusal names the setting that names one")
+                 (assert-true (and (string-contains command "exit 1") #t)
+                              #:name "and fails the step")))
+
+         (test "The tag an image is built with names the project and the branch"
+               (assert-equal #:expect "localhost/build-project:trunk"
+                             #:got (container-image-tag "build-project" "trunk")
+                             #:name "the project and branch are the tag")
+               (assert-equal #:expect "localhost/build-project:feature-x"
+                             #:got (container-image-tag "build-project"
+                                                        "feature/x")
+                             #:name "a branch with a slash is one word of a tag"))
+
+         (test "A container task runs the command in the job's clone"
+               ;; Through the pipeline rather than the builder: a job asks for
+               ;; a name, and what it gets is a command run in its clone.
+               (assert-true (and (string-contains
+                                  (container-task-output "podman-build")
+                                  "podman-ran build -t localhost/build-project:trunk -f Containerfile .")
+                                 #t)
+                            #:name "podman-build builds the clone with podman")
+               (assert-true (and (string-contains
+                                  (container-task-output "docker-build")
+                                  "docker-ran build -t localhost/build-project:trunk -f Containerfile .")
+                                 #t)
+                            #:name "docker-build builds the same clone with docker")
+               (assert-true (and (string-contains
+                                  (container-task-output "container-compose")
+                                  "podman-ran compose -f compose.yaml up -d")
+                                 #t)
+                            #:name "container-compose brings the stack up")
+               (assert-true (and (string-contains
+                                  (container-task-output "container-deploy")
+                                  "podman-ran compose -f compose.yaml up -d --build")
+                                 #t)
+                            #:name "container-deploy builds and brings it up")
+               (assert-true (and (string-contains
+                                  (container-task-output "docker-deploy")
+                                  "docker-ran compose -f compose.yaml up -d --build")
+                                 #t)
+                            #:name "and docker-deploy names docker")
+               (assert-true (and (string-contains (step-result-cmd
+                                                   (run-container-task
+                                                    #:task "container-deploy"))
+                                                  (string-append "cd "
+                                                                 build-clone
+                                                                 " &&"))
+                                 #t)
+                            #:name "the command runs in the job's clone"))))
 
 (define (spec)
   (veritas-run container-suite))
