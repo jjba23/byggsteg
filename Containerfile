@@ -273,7 +273,8 @@ COPY --from=builder /usr/bin/time /usr/bin/time
 COPY --from=builder /usr/share/resources /usr/share/resources
 COPY --from=builder /usr/share/mutastructura /usr/share/mutastructura
 COPY --from=builder /etc/artanis /etc/artanis
-RUN ldconfig 2>/dev/null || true
+# No `ldconfig` here: musl reads no linker cache, and the SONAME links libtool
+# made beside the libraries are copied with them.
 
 WORKDIR /app
 
