@@ -176,8 +176,8 @@ thread of the same program.  See [[*Concurrency and the queue]].
   Podman or Docker, named by the task or by the deployment.  See [[*Building
   in containers]].
 - *Packaged as a container.*  ~maak container-image~ builds byggsteg as a
-  Podman image of a few megabytes -- the release's source, on the pinned Guix
-  profile the machine's own store already has, mounted read-only -- and
+  self-contained Podman image -- the release's source and the pinned Guix
+  profile it runs on, closure and all, so the host needs no Guix -- and
   ~compose.yaml~ runs it, with its keys, its database, the clones its jobs make
   and the artifacts they collect kept outside the image, in one directory
   mounted at ~/etc/byggsteg~.  See [[*Running it in a container]].
@@ -1280,13 +1280,15 @@ The artifact directory belongs to byggsteg: its queue worker removes what the da
 
 ** Running it in a container
 
-Byggsteg is a Podman image as well as a checkout: the release's source, with `/app/serve` starting the server in it.  The image is a couple of megabytes and `maak container-image` builds it in seconds, because the environment is *not* in the image -- it is the pinned Guix profile of `manifest.container.scm` on the machine's own store, mounted read-only at `/gnu/store`.
+Byggsteg is a self-contained Podman image as well as a checkout: the release's source and the pinned environment it runs on, with `/app/serve` starting the server in it.  `maak container-image` builds it from the closure of `manifest.container.scm`, so the host needs no Guix store and no `guix` at run time.
 
 #+begin_src sh
 maak container-image
 #+end_src
 
-That resolves the profile of `manifest.container.scm` -- the server's environment, which is `manifest.scm` less the toolchain a deployment never runs: Guile and the framework, the collection's modules the pages and the worker use, and the programs a container has none of (Podman for the machine's API socket, git for a clone step, bash, coreutils, tar and gzip, GNU time, make, maak, and the UTF-8 locales) -- registers it as a garbage collector root at `tmp/byggsteg-profile` so a store collection keeps it, and builds `localhost/byggsteg:<version>` and `localhost/byggsteg:latest`.  A machine that has not got that store realises it first with `guix time-machine -C channels.scm -- shell -m manifest.container.scm`, or takes it from the machine that built the image with `guix archive`.
+That resolves the profile of `manifest.container.scm` -- the server's environment, which is `manifest.scm` less the toolchain a deployment never runs: Guile and the framework, the collection's modules the pages and the worker use, and the programs a container has none of (Podman for the machine's API socket, git for a clone step, bash, coreutils, tar and gzip, GNU time, make, maak, and the UTF-8 locales) -- registers it as a garbage collector root at `tmp/byggsteg-profile` so a store collection keeps it, copies its closure into the image, and builds `localhost/byggsteg:<version>` and `localhost/byggsteg:latest`.  Guix is only the build-time pin: the image carries `/gnu/store`, `/opt/byggsteg`, `/bin` and the load paths in its own environment, so nothing of the building machine is mounted into it.
+
+`maak container-profile` prints the profile's store path alone, for a machine that wants to know what the image will carry before building it.  `maak container-push` sends both tags to a registry, named as its argument or by `BYGGSTEG_CONTAINER_REGISTRY` -- `docker.io/<account>` or `ghcr.io/<owner>` -- so a deployment can pull the release instead of building it.
 
 Everything a deployment owns lives in one directory, mounted at `/etc/byggsteg` (`compose.yaml` does it, and the image points the server at it):
 
@@ -1305,13 +1307,17 @@ BYGGSTEG_DB=/srv/byggsteg/byggsteg.db maak create-user alice alice@example.org '
 podman compose up -d
 #+end_src
 
-`compose.yaml` mounts two things: `/gnu/store` read-only, which is the profile the image was built on, and the state directory at `/etc/byggsteg`.  It runs the container on the host's network (`network_mode: host`), because the port byggsteg listens on -- `127.0.0.1:50002` in `conf/production.conf` -- is the host's loopback, which is where a reverse proxy in front of it connects.  A deployment that keeps its state elsewhere names that directory: `BYGGSTEG_STATE=/var/lib/byggsteg podman compose up -d`.  Compose itself is a provider Podman calls out to, so the machine needs one (`podman-compose` or `docker-compose`) for `podman compose` to run.
+The image points the server at that directory itself: `BYGGSTEG_ENV` and `BYGGSTEG_DB` are set in the image to `/etc/byggsteg/env.scm` and `/etc/byggsteg/byggsteg.db`, and `compose.yaml` mounts only the state directory there.  It runs the container on the host's network (`network_mode: host`), because the port byggsteg listens on -- `127.0.0.1:50002` in `conf/production.conf` -- is the host's loopback, which is where a reverse proxy in front of it connects.  A deployment that keeps its state elsewhere names that directory: `BYGGSTEG_STATE=/var/lib/byggsteg podman compose up -d`.  Compose itself is a provider Podman calls out to, so the machine needs one (`podman-compose` or `docker-compose`) for `podman compose` to run.
 
-A new release is a new image of the same few megabytes and a replaced container: `maak container-image` in the new checkout, then `podman compose up -d` -- which replaces the container because the image under the tag changed, and is what `container-compose` runs from a job (see [[*Building and deploying the containers a clone declares]]).  A pin bump (`channels.scm`, `manifest.scm` or `artanis.scm`) is the one build that takes longer, because the profile is realised again.  The image carries the commit that is checked out and not the worktree, so commit before building; `maak container-image` says so when the tree has changes.
+A new release is a new image and a replaced container: `maak container-image` in the new checkout, then `podman compose up -d` -- which replaces the container because the image under the tag changed, and is what `container-compose` runs from a job (see [[*Building and deploying the containers a clone declares]]).  A pin bump (`channels.scm`, `manifest.scm` or `artanis.scm`) is the one build whose closure changes.  The image carries the commit that is checked out and not the worktree, so commit before building; `maak container-image` says so when the tree has changes.
 
-`/gnu/store` is a mount and not a copy, so a container started without it fails at once -- `exec /app/serve: no such file or directory` is the shell the script names, which lives in the store.  That is the error to read as "the store is not mounted": `compose.yaml` mounts it, and `podman run` needs `-v /gnu/store:/gnu/store:ro`.
+The image carries `maak` and the programs its `migrate`, `migrate-check`, `init-db`, `create-user` and upkeep tasks run, so they work inside the container against the same mounted state directory:
 
-Migrations stay the host's business, as they were: `BYGGSTEG_DB=/srv/byggsteg/byggsteg.db maak migrate` in a checkout runs `mutastructura` against the same file the container reads.  The image carries `maak` for the jobs that run inside it, but not the pinned Guix shell a `maak` task that runs `guix time-machine` needs, so a job whose target is one of this project's own `maak` tasks wants the host rather than the container.
+#+begin_src sh
+podman run --rm --entrypoint maak -v /srv/byggsteg:/etc/byggsteg localhost/byggsteg:latest migrate
+#+end_src
+
+A job whose target is one of this project's development tasks (`maak test`, `maak docs`, `maak js`) still wants the host: those tasks run the pinned Guix shell of `manifest.scm`, which the image does not carry.
 
 ------------------
 
