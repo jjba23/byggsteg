@@ -314,6 +314,21 @@
                       (cons 'trivial-cmds (list "true"))))
           #:created-at "2026-01-01 00:00:11")
 
+;; And one whose `sudo' is something that is not a boolean.  A field that says
+;; "yes" in so many words is still not the yes this field takes: a value nobody
+;; validated must not be the one that runs a command as root, so byggsteg reads
+;; it as a job that asked for none.
+(define string-sudo-deploy-job
+  "spec-string-sudo-deploy")
+
+(enqueue! string-sudo-deploy-job
+          (list (list (cons 'project "spec")
+                      (cons 'branch-name "trunk")
+                      (cons 'task "maak-deploy")
+                      (cons 'sudo "yes")
+                      (cons 'trivial-cmds (list "true"))))
+          #:created-at "2026-01-01 00:00:12")
+
 ;; One job, sent the way a request that asks for a single job sends it.
 (define one-stage-job
   "spec-one-stage")
@@ -586,14 +601,20 @@ them; that the numbering is the one the field asked for is what the names say."
 that did not."
   (run! sudo-deploy-job)
   (run! bare-deploy-job)
+  (run! string-sudo-deploy-job)
   (let ((root-text (log-text sudo-deploy-job))
-        (bare-text (log-text bare-deploy-job)))
+        (bare-text (log-text bare-deploy-job))
+        (string-text (log-text string-sudo-deploy-job)))
     (list (list 'a-job-that-asked-for-root
                 (holds? root-text "&& sudo maak deploy"))
           (list 'a-job-that-asked-for-none
                 (holds? bare-text "&& maak deploy"))
           (list 'no-root-in-it
-                (not (holds? bare-text "sudo"))))))
+                (not (holds? bare-text "sudo")))
+          (list 'a-sudo-that-is-not-a-boolean
+                (holds? string-text "&& maak deploy"))
+          (list 'is-no-root-either
+                (not (holds? string-text "sudo"))))))
 
 (define (spec-readings)
   "How a job's data is read into the jobs it asks for."
@@ -688,7 +709,9 @@ this file's own bindings need not be in scope."
                 "the deploy is bare unless the job asked for root"
                 #:expect '((a-job-that-asked-for-root #t)
                            (a-job-that-asked-for-none #t)
-                           (no-root-in-it #t))
+                           (no-root-in-it #t)
+                           (a-sudo-that-is-not-a-boolean #t)
+                           (is-no-root-either #t))
                 #:got (deferred 'sudo-field-readings)))
          (test "a command's output outside ASCII reaches the log it wrote"
                #:shuffle? #f

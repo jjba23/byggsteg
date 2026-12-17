@@ -55,6 +55,9 @@
   (write-file path text)
   (chmod path #o755))
 
+(define (holds? text needle)
+  (and (string-contains text needle) #t))
+
 (define (prepare-checkout!)
   "Make one throwaway clone per runner, and one that keeps two runner files."
   (let ((make-clone (format #f "~a/make-project/trunk" spec-root))
@@ -62,6 +65,9 @@
         (just-clone (format #f "~a/just-project/trunk" spec-root))
         (both-clone (format #f "~a/both-project/trunk" spec-root))
         (priority-clone (format #f "~a/priority-project/trunk" spec-root))
+        ;; A project whose name has a space in it: a name a job wrote is quoted
+        ;; as one word, so the `cd' into its clone is still one word.
+        (space-clone (format #f "~a/my project/trunk" spec-root))
         (bin (format #f "~a/bin" spec-root)))
     (for-each (lambda (dir)
                 (unless (file-exists? dir)
@@ -77,6 +83,8 @@
                     both-clone
                     (dirname priority-clone)
                     priority-clone
+                    (dirname space-clone)
+                    space-clone
                     bin))
     ;; A Makefile with the two targets the readings ask for.  `@echo' so the
     ;; recipe line is not printed as well: what is read is the target's own
@@ -96,6 +104,7 @@
     (write-file (format #f "~a/justfile" priority-clone) "")
     (write-file (format #f "~a/Makefile" priority-clone)
                 "test:\n\t@echo make-tested\n")
+    (write-file (format #f "~a/maak.scm" space-clone) "")
     ;; A `maak' and a `just' that say which target they were asked for, so a
     ;; reading can tell `maak test' from `make test' from `just test'
     ;; without needing either tool installed.
@@ -108,8 +117,10 @@
     ;; ask the account running the suite for a password.
     (make-executable (format #f "~a/sudo" bin)
                      "#!/bin/sh\necho sudo-ran \"$@\"\n")
+    ;; One line per argument, so that a name handed to it as one word can be
+    ;; told from a name the shell split and ran.
     (make-executable (format #f "~a/herd" bin)
-                     "#!/bin/sh\necho herd-ran \"$@\"\n")))
+                     "#!/bin/sh\nfor a in \"$@\"; do echo \"herd-arg=$a\"; done\n")))
 
 (prepare-checkout!)
 
@@ -213,12 +224,12 @@
                                       "sudo-ran maak deploy")
                      #t))
           (list 'a-restart-asked-for-no-root
-                (string-suffix? "&& herd enable maak-project || true && herd restart maak-project || true"
+                (string-suffix? "&& herd enable 'maak-project' || true && herd restart 'maak-project' || true"
                                 (step-result-cmd restart)))
           (list 'the-restart-command-is-not-sudo
                 (and (not (string-contains (step-result-cmd restart) "sudo")) #t))
           (list 'a-restart-that-asked-for-root
-                (string-suffix? "&& sudo herd enable maak-project || true && sudo herd restart maak-project || true"
+                (string-suffix? "&& sudo herd enable 'maak-project' || true && sudo herd restart 'maak-project' || true"
                                 (step-result-cmd root-restart)))
           (list 'a-pull-and-deploy-asked-for-no-root
                 (string-suffix? "&& make deploy" (step-result-cmd pull)))
@@ -226,7 +237,103 @@
                 (and (not (string-contains (step-result-cmd pull) "sudo")) #t))
           (list 'a-pull-and-deploy-that-asked-for-root
                 (string-suffix? "&& sudo make deploy"
-                                (step-result-cmd root-pull))))))
+                                (step-result-cmd root-pull)))
+          ;; The field is a boolean, and only a real one is root: a job that
+          ;; wrote `(sudo . "yes")' -- or a list, or a symbol -- asked for
+          ;; something that is not a yes, and byggsteg reads it as the no it is.
+          (list 'a-string-is-not-a-yes
+                (not (string-contains (step-result-cmd (deploy-step-here
+                                                        #:sudo? "yes"))
+                                      "sudo")))
+          (list 'a-symbol-is-not-one
+                (not (string-contains (step-result-cmd (deploy-step-here
+                                                        #:sudo? 'yes))
+                                      "sudo"))))))
+
+;;; ====== A name a job wrote cannot run a command of its own ======
+;;;
+;;; A job's fields are Lisp a request sent, so a project, a branch, a daemon name,
+;;; a clone URL or an artifact path is text somebody else chose.  What byggsteg
+;;; builds out of them is a shell command, so each is quoted as one word -- a
+;;; machine task with sudo behind it would otherwise be root for a name that
+;;; holds a `;' in it.
+;;;
+;;; Each reading below runs the command a name with shell syntax in it makes, and
+;;; asks the file it would have touched: a name that runs nothing of its own is
+;;; one word, and the throwaway `herd' says what it was handed, one line per
+;;; argument, so a name that arrived whole can be told from a name the shell
+;;; split.  The last reading is the other side of the same rule: a project whose
+;;; name has a space in it is quoted too, and its target runs.
+
+(define injected-marker (format #f "~a/injected" spec-root))
+
+(define (injected?)
+  "Whether a command ran the `touch' a name held, and clear the file again."
+  (let ((ran? (file-exists? injected-marker)))
+    (if ran? (delete-file injected-marker) #t)
+    (and ran? #t)))
+
+(define (command-syntax name)
+  "NAME with a command of its own after it, as an unquoted shell reads it."
+  (format #f "~a; touch ~a" name injected-marker))
+
+(define (substitution-syntax name)
+  "NAME with a command of its own inside it, which a double quote still runs."
+  (format #f "~a$(touch ~a)" name injected-marker))
+
+(define* (restart-as #:key project branch-name daemon-name)
+  (parameterize ((job-clone-location (string-append spec-root "/")))
+    (restart-step #:project project
+                  #:branch-name branch-name
+                  #:daemon-name daemon-name
+                  #:env (machine-environment))))
+
+(define (quote-readings)
+  "What a job's names can and cannot do to the command it is run in."
+  (let* ((daemon-name (command-syntax "svc"))
+         (named (restart-as #:project "maak-project" #:branch-name "trunk"
+                            #:daemon-name daemon-name))
+         (named-ran (injected?))
+         (project-ran (begin (restart-as #:project (command-syntax "proj")
+                                         #:branch-name "trunk"
+                                         #:daemon-name "svc")
+                             (injected?)))
+         (branch-ran (begin (restart-as #:project "maak-project"
+                                        #:branch-name (command-syntax "trunk")
+                                        #:daemon-name "svc")
+                            (injected?)))
+         (url-ran (begin (parameterize ((job-clone-location
+                                        (string-append spec-root "/")))
+                           (clone-repo-step #:project "quote-project"
+                                            #:branch-name "trunk"
+                                            #:clone-url
+                                            (substitution-syntax
+                                             "https://example.org/x.git")))
+                         (injected?)))
+         (artifact-ran (begin (parameterize ((job-clone-location
+                                             (string-append spec-root "/"))
+                                            (artifact-location
+                                             (string-append spec-root "/artifacts/")))
+                                (collect-artifacts-step
+                                 #:id "spec-quote"
+                                 #:title "spec-quote"
+                                 #:artifact-repo #f
+                                 #:project "quote-project"
+                                 #:branch-name "trunk"
+                                 #:artifacts (list (substitution-syntax "dist"))))
+                              (injected?))))
+    (list (list 'the-daemon-name-is-one-word
+                (holds? (step-result-stdout named)
+                        (format #f "herd-arg=~a" daemon-name)))
+          (list 'and-its-command-ran-nothing-of-its-own named-ran)
+          (list 'so-did-the-project project-ran)
+          (list 'so-did-the-branch branch-ran)
+          (list 'so-did-the-clone-url url-ran)
+          (list 'so-did-the-artifact-path artifact-ran)
+          (list 'a-project-with-a-space-in-it-still-runs
+                (holds? (step-result-stdout
+                         (run-target #:project "my project" #:task "test"))
+                        "maak-ran test")))))
 
 ;;; ====== The readings ======
 
@@ -420,8 +527,22 @@
                            (a-restart-that-asked-for-root #t)
                            (a-pull-and-deploy-asked-for-no-root #t)
                            (the-pull-and-deploy-command-is-not-sudo #t)
-                           (a-pull-and-deploy-that-asked-for-root #t))
-                #:got (sudo-readings)))))
+                           (a-pull-and-deploy-that-asked-for-root #t)
+                           (a-string-is-not-a-yes #t)
+                           (a-symbol-is-not-one #t))
+                #:got (sudo-readings)))
+         (test "A name a job wrote cannot run a command of its own"
+               #:shuffle? #f
+               (assert-equal #:name
+                "the names a job chose are quoted as the words they are"
+                #:expect '((the-daemon-name-is-one-word #t)
+                           (and-its-command-ran-nothing-of-its-own #f)
+                           (so-did-the-project #f)
+                           (so-did-the-branch #f)
+                           (so-did-the-clone-url #f)
+                           (so-did-the-artifact-path #f)
+                           (a-project-with-a-space-in-it-still-runs #t))
+                #:got (quote-readings)))))
 
 (define (spec)
   (veritas-run tasks-suite)

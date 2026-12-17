@@ -346,7 +346,9 @@ A machine task runs as the account byggsteg runs as, and asks the machine for ro
 
 ~image~ is the container image a job's build and test steps run in, for a deployment that has a container runtime. Omit it and the job runs on the machine, which is what every job did before this field existed. See [[*Building in containers]].
 
-~sudo~ is a boolean: when it is true, the machine tasks -- ~deploy~, ~maak-deploy~, ~make-deploy~, ~restart~, ~pull-and-restart~, ~pull-and-deploy~ and ~byggsteg-version~ -- run their ~herd~ and deploy commands through ~sudo~. Omit it and they run as the account byggsteg runs as, which is what an unprivileged deployment wants and what a daemon that is never given a password can do at all.
+~sudo~ is a boolean: when it is true, the machine tasks -- ~deploy~, ~maak-deploy~, ~make-deploy~, ~restart~, ~pull-and-restart~, ~pull-and-deploy~ and ~byggsteg-version~ -- run their ~herd~ and deploy commands through ~sudo~. Omit it and they run as the account byggsteg runs as, which is what an unprivileged deployment wants and what a daemon that is never given a password can do at all.  Only ~#t~ is true here: a field that says ~"yes"~, a list or a symbol asked for no root in a word this field does not take, and is read as a job that asked for none -- a value nobody validated is not the one that runs a command as root.
+
+The other fields a command is built out of -- ~project~, ~branch-name~, ~daemon-name~, ~clone-url~ and the paths in ~artifacts~ -- are quoted as the single words the shell is handed, so a name holding a ~;~, a space or a ~$(...)~ is a name and never a command of its own.
 
 ~matrix~ is an alist of dimensions and the values each takes. The job runs once per combination, in the order the values are written, and each combination is available to its commands as ~MATRIX_<DIMENSION>~. See [[*Matrices]].
 

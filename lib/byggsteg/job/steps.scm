@@ -358,7 +358,10 @@ write, or a line it could not parse, leaves the wall time as the only reading."
 
 (define* (do-in-clone-dir clone-dir cmds
                           #:key (env #f) (image #f))
-  (let* ((command (format #f "cd ~a && ~a" clone-dir
+  ;; The directory is a path a job named its project and branch into, so it is
+  ;; quoted as the one word a `cd' takes: a name holding a `;' or a space is a
+  ;; name, and not a command of its own.
+  (let* ((command (format #f "cd ~a && ~a" (shell-quote clone-dir)
                           (string-join cmds " && ")))
          ;; A job that names an image runs the command there.  The clone
          ;; is mounted at the path it already has, so the `cd' above is
@@ -391,8 +394,13 @@ byggsteg runs as, which on an unprivileged deployment is not root.  A job
 whose task has to act on something only root may touch says so in its own
 `sudo' field, and byggsteg borrows no privilege for a job that did not:
 `sudo' in a job's command is what asks the machine for a password, and a
-daemon that is never going to be given one would only hang on it."
-  (if sudo? (string-append "sudo " command) command))
+daemon that is never going to be given one would only hang on it.
+
+Only `#t' is a yes.  The field is written by whatever sent the job, and a value
+nobody validated -- `(sudo . \"yes\")', a list, a symbol -- is not the yes this
+takes: a field that asks for root in a word it was never given is read as the
+no it is."
+  (if (eq? sudo? #t) (string-append "sudo " command) command))
 
 (define (checkout-runner clone-dir)
   "Return the name of the runner CLONE-DIR's targets are run with.
@@ -460,7 +468,11 @@ it, or `herd restart' would only ever say that it is not running.  Both
 halves run through `sudo' only when SUDO? says the job asked for it."
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name))
-         (daemon-to-restart (if (not daemon-name) project daemon-name)))
+         ;; The name is the job's -- its project's, or the one it named -- so it
+         ;; is quoted as the one word `herd' takes: a service named with a `;'
+         ;; in it is a name, not a command of its own.
+         (daemon-to-restart (shell-quote (if (not daemon-name)
+                                             project daemon-name))))
     (do-in-clone-dir clone-dir
                      (list (format #f "~a || true && ~a || true"
                                    (sudo-command
@@ -661,12 +673,15 @@ fi
          (should-clone (not (file-exists? git-dir))))
     (if should-clone
         (let* ((parent-dir (dirname clone-dir))
+               ;; Every word here is the job's -- the branch and the URL it
+               ;; named -- so each is quoted as the one word git is handed.  A
+               ;; URL holding `$(...)' is a URL git refuses, not a command.
                (clone-cmd (format #f
-                                  "mkdir -p ~s && git clone -b ~s ~s ~s"
-                                  parent-dir
-                                  branch-name
-                                  clone-url
-                                  clone-dir)))
+                                  "mkdir -p ~a && git clone -b ~a ~a ~a"
+                                  (shell-quote parent-dir)
+                                  (shell-quote branch-name)
+                                  (shell-quote clone-url)
+                                  (shell-quote clone-dir))))
           ($ clone-cmd))
         (let ((pull-cmd (clone-checkout-command clone-dir branch-name)))
           ($ pull-cmd)))))
@@ -695,13 +710,15 @@ the step is where the fact that it exists is still known."
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name))
          (tarball (artifact-path-for-job id number))
+         ;; The paths the job asked for are the job's, so each is quoted as the
+         ;; one word `tar' takes: an entry named `dist$(...)' is a path that is
+         ;; not there, not a command of its own.
          (cmd (format #f
-                      "mkdir -p ~s && tar -czf ~s -C ~s ~a"
-                      (dirname tarball)
-                      tarball
-                      clone-dir
-                      (string-join (map (lambda (path)
-                                          (format #f "~s" path)) artifacts)
+                      "mkdir -p ~a && tar -czf ~a -C ~a ~a"
+                      (shell-quote (dirname tarball))
+                      (shell-quote tarball)
+                      (shell-quote clone-dir)
+                      (string-join (map shell-quote artifacts)
                                    " ")))
          (result ($ cmd
                     #:env env))
@@ -770,9 +787,9 @@ the step is where the fact that it exists is still known."
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name))
          (daemon-to-restart (if (not daemon-name) project daemon-name))
-         (cmd (format #f "cd ~a && ~a || true" clone-dir
+         (cmd (format #f "cd ~a && ~a || true" (shell-quote clone-dir)
                       (sudo-command (format #f "herd restart ~a"
-                                            daemon-to-restart)
+                                            (shell-quote daemon-to-restart))
                                     #:sudo? sudo?))))
     (make-step-result #t "" cmd)))
 

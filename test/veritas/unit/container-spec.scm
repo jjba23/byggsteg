@@ -873,12 +873,13 @@ What a container changes is read in the suite below, which says so."
                                   "docker-ran compose -f compose.yaml up -d --build")
                                  #t)
                             #:name "and docker-deploy names docker")
+               ;; The clone is quoted as the one word the `cd' takes: its path
+               ;; is a project and branch a job named.
                (assert-true (and (string-contains (step-result-cmd
                                                    (run-container-task
                                                     #:task "container-deploy"))
-                                                  (string-append "cd "
-                                                                 build-clone
-                                                                 " &&"))
+                                                  (format #f "cd '~a' &&"
+                                                          build-clone))
                                  #t)
                             #:name "the command runs in the job's clone"))))
 

@@ -7,6 +7,9 @@
 (define-module (byggsteg job pipeline)
   #:use-module (byggsteg preferences)
   #:use-module (byggsteg artifacts)
+  ;; `shell-quote' is what keeps a job's own names -- its project and its
+  ;; branch, which name its clone -- one word of the command it is run in.
+  #:use-module (byggsteg container)
   #:use-module (byggsteg job steps)
   #:use-module (byggsteg job tasks)
   #:use-module (byggsteg job streaming)
@@ -129,8 +132,9 @@ when the job asked for it."
     ;; job's row is written (see `request-service-restart!').
     ((equal? task "byggsteg-version")
      (request-service-restart! (format #f "cd ~a && ~a || true"
-                                (string-append (job-clone-location) project
-                                               "/" branch-name)
+                                (shell-quote
+                                 (string-append (job-clone-location) project
+                                                "/" branch-name))
                                 (sudo-command "herd restart byggsteg-daemon"
                                               #:sudo? sudo?)))
      (byggsteg-version-step #:project project
