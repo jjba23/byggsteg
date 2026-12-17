@@ -46,9 +46,9 @@
              ((guix licenses)
               #:prefix license:))
 
-;; The Artanis this project runs on is written out once, in `artanis.scm', and
-;; loaded here and by `manifest.container.scm', so the two manifests name the
-;; same package rather than two copies of it.
+;; The Artanis this project develops against is written out once, in
+;; `artanis.scm'.  The container image pins the same commit in `Containerfile'
+;; and builds it from its released source instead.
 (load "artanis.scm")
 
 

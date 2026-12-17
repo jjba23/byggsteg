@@ -6,10 +6,11 @@
 
 ;;; Commentary:
 ;;
-;; The Artanis this project runs on, written out once so that the two manifests
-;; beside it name the same package: `manifest.scm', which is what a developer
-;; runs (`guix shell -m manifest.scm'), and `manifest.container.scm', which is
-;; what the server image carries.  Both load this file after their own imports.
+;; The Artanis this project runs on for development, written out once so that
+;; `manifest.scm' -- what a developer runs (`guix shell -m manifest.scm`) --
+;; names the same package the project is tested with.  The container image
+;; pins the same commit in `Containerfile' and builds it from its released
+;; source instead.
 
 ;;; Code:
 

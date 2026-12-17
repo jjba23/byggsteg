@@ -1,5 +1,24 @@
-# The build context is the root file system `maak container-image' exported,
-# and nothing else: the checkout, the profile closure, `/bin` and the entry
-# point are all inside that tarball.
-*
-!byggsteg-image.tar
+# What the container build context carries: the checkout, and nothing a
+# deployment owns or a build left behind.
+.git
+.github
+.woodpecker
+tmp
+log
+prv
+reports
+doc
+badges
+.envrc
+*.log
+*.ogg
+env.scm
+byggsteg.db
+byggsteg.db-shm
+byggsteg.db-wal
+README.html
+byggsteg-rootfs.tar
+pub/byggsteg-showcase.gif
+# The dummy env the test suite runs with is part of the source rather than
+# a deployment's secrets.
+!test/byggsteg/env.scm
