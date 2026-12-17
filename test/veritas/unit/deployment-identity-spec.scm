@@ -167,7 +167,25 @@
                                                               #:title
                                                               "identity spec"
                                                               #:body '())))
-                                #:got "a build server of our own"))))
+                                #:got "a build server of our own"))
+         (test "a description that holds markup cannot close the script it is read from"
+               #:shuffle? #f
+               ;; `BYGGSTEG_DESCRIPTION' is a deployment's own sentence, and it
+               ;; is written into the JSON-LD a crawler reads -- a `script'
+               ;; element, whose text ends at the first `</script'.  Written
+               ;; through as it stands, a sentence holding one ends the element
+               ;; and the rest of it is markup the page runs.
+               (let ((page (parameterize ((deployment-description
+                                           "</script><script>alert(1)</script>"))
+                             (page-as-a-landing-page))))
+                 (assert-contains #:name
+                                  "the markup travels escaped inside the JSON"
+                                  #:expect page
+                                  #:got "\\u003c/script")
+                 (assert-not-contains #:name
+                                      "and the script element is not closed early by it"
+                                      #:expect page
+                                      #:got "</script><script>alert(1)</script>")))))
 
 (define (spec)
   (as-an-unnamed-deployment

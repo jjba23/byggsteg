@@ -159,37 +159,45 @@ get it, and that it costs nothing.
 The string goes into the page as it stands -- the framework's serializer
 writes this deployment's pages without escaping their text, which is why the
 module escapes the text it takes from a column itself -- so the braces and
-quotes arrive as JSON and not as markup.  It holds no `</script', so the page
-cannot be closed early by it."
+quotes arrive as JSON and not as markup.
+
+A `<` is written as `\\u003c`, which JSON reads as the same character and an
+HTML parser does not: the sentence a deployment named itself with
+(`BYGGSTEG_DESCRIPTION') and the name it goes by both sit inside this
+document, and one holding a `</script' would end the element the document is
+written in and leave the rest of it markup the page runs.  It is the same
+escape `password-strength-config-json' writes for the same reason."
   (let* ((base (deployment-url))
          (url (if (or (string-null? base)
                     (not (string? path))) #f
                 (string-append base path))))
-    (scm->json-string (append `((@context . "https://schema.org")
-                                (@type . "SoftwareApplication")
-                                (name unquote
-                                      (deployment-name))
-                                (alternateName unquote
-                                               (format #f "~a CI/CD"
-                                                       (deployment-name)))
-                                (applicationCategory . "DeveloperApplication")
-                                (operatingSystem . "GNU/Linux")
-                                (programmingLanguage . "Scheme")
-                                (description unquote description)
-                                (isAccessibleForFree . #t)
-                                (license . "https://opensource.org/license/mit")
-                                (codeRepository unquote
-                                                (deployment-source-url))
-                                (downloadUrl unquote
-                                             (deployment-source-url))
-                                (author (@type . "Person")
-                                        (name . "Josep Bigorra"))
-                                (offers (@type . "Offer")
-                                        (price . "0")
-                                        (priceCurrency . "EUR")))
-                              (if url
-                                (list `(url unquote url))
-                                '())))))
+    (string-replace-substring
+     (scm->json-string (append `((@context . "https://schema.org")
+                                 (@type . "SoftwareApplication")
+                                 (name unquote
+                                       (deployment-name))
+                                 (alternateName unquote
+                                                (format #f "~a CI/CD"
+                                                        (deployment-name)))
+                                 (applicationCategory . "DeveloperApplication")
+                                 (operatingSystem . "GNU/Linux")
+                                 (programmingLanguage . "Scheme")
+                                 (description unquote description)
+                                 (isAccessibleForFree . #t)
+                                 (license . "https://opensource.org/license/mit")
+                                 (codeRepository unquote
+                                                 (deployment-source-url))
+                                 (downloadUrl unquote
+                                              (deployment-source-url))
+                                 (author (@type . "Person")
+                                         (name . "Josep Bigorra"))
+                                 (offers (@type . "Offer")
+                                         (price . "0")
+                                         (priceCurrency . "EUR")))
+                               (if url
+                                 (list `(url unquote url))
+                                 '())))
+     "<" "\\u003c")))
 
 ;;; ====== What the console is built of ======
 ;;;
