@@ -21,9 +21,10 @@
 ;; answer, read from its environment:
 ;;
 ;;   BYGGSTEG_CONTAINER_RUNTIME   auto (the default), podman, docker or
-;;                                none.  `auto' takes podman when it is
-;;                                installed and docker otherwise, and
-;;                                nothing when neither is.
+;;                                none.  `auto' takes the runtime a socket
+;;                                here is served by, and otherwise podman
+;;                                when it is installed and docker after
+;;                                it, and nothing when neither is.
 ;;
 ;;   BYGGSTEG_CONTAINER_USER      the account the runtime is run as.  A
 ;;                                deployment that runs byggsteg as root
@@ -43,14 +44,31 @@
 ;;                                the runtime as `--network'.  Empty uses
 ;;                                the runtime's default.
 ;;
+;;   BYGGSTEG_CONTAINER_STORAGE_DRIVER
+;;                                the storage driver a podman nested in a
+;;                                container builds on.  `auto' (the
+;;                                default) is vfs inside a container --
+;;                                where overlay cannot be laid over the
+;;                                container's own -- and the runtime's
+;;                                own choice on a machine.
+;;
+;; byggsteg's own image is run as a container, so where it runs is often
+;; another container's: `container-inside' reads which (`/.dockerenv',
+;; `/run/.containerenv', the `container' variable), and the two ways to
+;; have a runtime in there -- a socket mounted in from the machine that
+;; holds it (docker in docker), or a runtime inside (podman in podman,
+;; which needs no daemon) -- are told apart by what is there to be used.
+;;
 ;; The Docker API socket that testcontainers and the Docker CLI connect
 ;; to is discovered rather than configured: DOCKER_HOST when the
-;; deployment named one, and otherwise the socket of the account the
-;; runtime runs as (`/run/user/<uid>/podman/podman.sock').  When that
-;; socket exists, a job's commands are handed DOCKER_HOST -- and the
-;; variables testcontainers reads -- so a suite that starts a database
-;; finds one whether it runs on the machine or inside the build
-;; container (the socket is mounted into the container at the same path).
+;; deployment named one, and otherwise the socket of the runtime byggsteg
+;; builds with (`/var/run/docker.sock' for docker, and
+;; `/run/user/<uid>/podman/podman.sock' or `/run/podman/podman.sock' for
+;; podman).  When that socket is there, a job's commands are handed
+;; DOCKER_HOST -- and the variables testcontainers reads -- so a suite
+;; that starts a database finds one whether it runs on the machine or
+;; inside the build container (the socket is mounted into the container at
+;; the same path).  A path that is not a socket is not handed out.
 ;;
 ;;; Code:
 
@@ -63,6 +81,9 @@
   #:use-module (srfi srfi-13)
   #:export (container-runtime
             container-runtime-override
+            container-inside
+            container-inside-markers
+            container-inside-named
             container-user
             container-image
             container-program
@@ -103,6 +124,52 @@ space, a dollar sign, a backtick, a newline -- needs no handling."
                       #f "'" text 'pre "'\\''" 'post)
                      "'")))
 
+;;; ====== Where byggsteg itself runs ======
+;;;
+;;; byggsteg is a container image as well as a checkout, so the machine it runs
+;;; on is often another container's: the one that holds it.  What a job that
+;;; names an image needs there is a runtime inside that container, and there are
+;;; two ways to have one -- the socket of the runtime that holds the container,
+;;; mounted in (docker in docker), or a runtime of its own inside it (podman in
+;;; podman, which needs no daemon) -- and byggsteg has to know which of the two
+;;; it has to make work.
+
+;; The files that say byggsteg runs inside a container, and the container each
+;; was left by.  A parameter rather than three fixed paths so that a reading of
+;; "inside a container" can name its own: a suite whose answers must not depend
+;; on whether it happens to run in one, and a deployment that marks itself.
+(define container-inside-markers
+  (make-parameter '(("/run/.containerenv" . podman)
+                    ("/.dockerenv" . docker)
+                    ("/.byggsteg-container" . container))))
+
+;; What systemd's `container' variable says byggsteg is in, or #f when it names
+;; none.  A parameter like the marks above, so a reading of "inside a container"
+;; can say for itself what it is reading.
+(define container-inside-named
+  (make-parameter
+   (let ((named (getenv "container")))
+     (and (string? named)
+          (positive? (string-length named))
+          (string->symbol named)))))
+
+(define (container-inside)
+  "Return the container byggsteg itself runs in, as a symbol, or #f on a machine.
+
+Each runtime leaves a file where the process can see it -- podman
+`/run/.containerenv', docker `/.dockerenv' -- and systemd names the container
+in the `container' variable.  The byggsteg image marks itself as well, so that
+an image whose runtime's own mark was removed still knows it is one.
+
+The answer is what a deployment that has to build here is told: a runtime
+inside a container is a runtime nested in it, and a socket it can borrow from
+the machine that holds it."
+  (or (let ((marker (find (lambda (marker)
+                            (file-exists? (car marker)))
+                          (container-inside-markers))))
+        (and marker (cdr marker)))
+      (container-inside-named)))
+
 ;;; ====== Which runtime ======
 
 ;; A reading of the runtime can be overridden for a test, or by a caller
@@ -132,11 +199,14 @@ name is also what makes a log line say exactly which podman ran."
     ((member named '("none" "off" "host" "no")) 'none)
     ((member named '("podman" "docker")) (string->symbol named))
     (else
-     ;; `auto', or a name nobody knows: take what is installed.
-     (cond
-       ((find-executable "podman") 'podman)
-       ((find-executable "docker") 'docker)
-       (else 'none)))))
+     ;; `auto', or a name nobody knows: a runtime a socket here is served by is
+     ;; the one that can start a container, and what is installed comes after.
+     ;; `socket-served-runtime' is defined with the sockets below, and reads
+     ;; only what is already running.
+     (or (socket-served-runtime)
+         (and (find-executable "podman") 'podman)
+         (and (find-executable "docker") 'docker)
+         'none))))
 
 (define (container-runtime)
   "Return the container runtime this deployment builds with.
@@ -225,28 +295,87 @@ owns none of it."
                          (positive? (string-length named))
                          named))))
 
+(define (socket-file? path)
+  "Whether PATH is a socket a client can be told to connect to.
+
+A path that is there and is not a socket -- a plain file left behind, a
+directory -- is not one: a DOCKER_HOST pointing at it is a connection error
+delivered to every job, which is worse than no DOCKER_HOST at all.  It is also
+what makes a socket mounted into the container byggsteg runs in readable as
+one: docker in docker is a socket at a path, and nothing else about it is
+visible from here."
+  (and (string? path)
+       (file-exists? path)
+       (eq? 'socket (stat:type (stat path)))))
+
+(define (named-socket-path)
+  "Return the path DOCKER_HOST names when it is a unix socket, or #f."
+  (let ((named (container-docker-host)))
+    (and (string? named)
+         (string-prefix? "unix://" named)
+         (let ((path (substring named (string-length "unix://"))))
+           (and (positive? (string-length path)) path)))))
+
+(define (podman-socket-path)
+  "Return the socket a podman serves the Docker API on.
+
+A rootless podman serves it under the runtime directory of the account its
+builds run as -- `/run/user/<uid>/podman/podman.sock' -- and a rootful one at
+`/run/podman/podman.sock'."
+  (let* ((user (container-user))
+         (uid (or (uid-of user) (getuid))))
+    (if (zero? uid)
+        "/run/podman/podman.sock"
+        (format #f "~a/podman/podman.sock"
+                (if user
+                    (format #f "/run/user/~a" uid)
+                    (or (getenv "XDG_RUNTIME_DIR")
+                        (format #f "/run/user/~a" uid)))))))
+
+(define (runtime-socket-path runtime)
+  "Return the socket RUNTIME serves the Docker API on, or #f for no runtime.
+
+Docker's is `/var/run/docker.sock', where a daemon leaves it -- a daemon of
+this machine, and one started inside a container by docker in docker, which is
+the same file seen from in there.  A rootless docker names its own socket in
+DOCKER_HOST, which byggsteg reads before any of this."
+  (case runtime
+    ((docker) "/var/run/docker.sock")
+    ((podman) (podman-socket-path))
+    (else #f)))
+
 (define (container-socket-path)
   "Return the path of the Docker API socket a client should connect to.
 
 Three answers, in the order a deployment can be more specific than the
-machine: DOCKER_HOST when it names a unix socket, the runtime user's
-own socket when there is one, and the current user's socket otherwise.
-The path is returned even when nothing is listening at it; it is the
-caller's business to ask `file-exists?', which is what keeps a machine
-without a socket from handing out a DOCKER_HOST that goes nowhere."
-  (let ((named (container-docker-host)))
-    (if (and (string? named)
-             (string-prefix? "unix://" named)
-             (positive? (string-length (substring named (string-length
-                                                         "unix://")))))
-        (substring named (string-length "unix://"))
-        (let* ((user (container-user))
-               (uid (or (uid-of user) (getuid)))
-               (runtime (if user
-                            (format #f "/run/user/~a" uid)
-                            (or (getenv "XDG_RUNTIME_DIR")
-                                (format #f "/run/user/~a" uid)))))
-          (format #f "~a/podman/podman.sock" runtime)))))
+machine: DOCKER_HOST when it names a unix socket, the socket of the runtime
+byggsteg builds with, and podman's when there is no runtime at all.  The path
+is returned even when nothing is listening at it; it is the caller's business
+to ask `socket-file?', which is what keeps a machine without a socket from
+handing out a DOCKER_HOST that goes nowhere."
+  (or (named-socket-path)
+      (runtime-socket-path (container-runtime))
+      (podman-socket-path)))
+
+(define (socket-served-runtime)
+  "Return the runtime a socket here is served by, or #f when none is.
+
+A socket is the one thing a runtime inside a container can borrow from the
+machine that holds it -- docker in docker is exactly a docker socket mounted
+in -- so a socket that is here, and a command that can talk to it, is what
+`auto' takes.  DOCKER_HOST names one when the deployment named one, and its
+path says whose it is: podman keeps its socket in a `podman' directory of its
+own.  Nothing is started here: this is a reading of what is already running."
+  (let ((named (named-socket-path)))
+    (if named
+        (let ((runtime (if (string-contains named "podman") 'podman 'docker)))
+          (and (socket-file? named)
+               (find-executable (container-program runtime))
+               runtime))
+        (find (lambda (runtime)
+                (and (socket-file? (runtime-socket-path runtime))
+                     (find-executable (container-program runtime))))
+              '(podman docker)))))
 
 ;;; ====== The environment a build is handed ======
 
@@ -271,7 +400,7 @@ with a connection error instead of saying that there is no container
 runtime."
 
   (let ((socket (and (container-available?) (container-socket-path))))
-    (if (and socket (file-exists? socket))
+    (if (and socket (socket-file? socket))
         (append (list (format #f "DOCKER_HOST=unix://~a" socket)
                       ;; Ryuk (testcontainers' reaper) starts a container
                       ;; of its own and mounts the socket into it; under
@@ -332,7 +461,14 @@ accent is a log nobody can read."
          (keep-id? (and (eq? runtime 'podman) (not root?)))
          (with-user? (and (eq? runtime 'docker) (not root?)))
          (socket (container-socket-path))
-         (mounted-socket? (and socket (file-exists? socket)))
+         (mounted-socket? (socket-file? socket))
+         ;; A podman nested in a container starts its containers without the
+         ;; cgroups they are normally started in: the `/sys/fs/cgroup' it
+         ;; would write is the container byggsteg runs in, and is not its to
+         ;; write, so `crun' is refused before the container is started at
+         ;; all.  Without them the container is the outer one's guest, and
+         ;; the limits it would have been given are the outer one's.
+         (nested? (and (eq? runtime 'podman) (container-inside) #t))
          (env (if (or (null? env) (not (names-a-locale? env)))
                   (append env (list (cons "LC_ALL" "C.UTF-8")))
                   env))
@@ -343,6 +479,9 @@ accent is a log nobody can read."
                        (if with-user?
                            (list (format #f "--user=~a:~a" (cadr identity)
                                          (caddr identity)))
+                           '())
+                       (if nested?
+                           (list "--cgroups=disabled")
                            '())
                        (append-map (lambda (entry)
                                      (list "--env"
@@ -385,6 +524,35 @@ accent is a log nobody can read."
                              "-lc" command))))
     base))
 
+(define (container-storage-driver)
+  "Return the storage driver a nested podman builds on, or #f for its own choice.
+
+BYGGSTEG_CONTAINER_STORAGE_DRIVER names one.  Left as `auto', the answer is
+`vfs' inside a container and nothing on a machine: a podman nested in a
+container stores its images on the container's own filesystem, where the
+overlay driver cannot lay a second overlay over the first, and vfs is the
+driver that works there -- at the price of copying every layer.  A deployment
+whose container is privileged enough for overlay says so."
+  (let ((given (let ((named (job-container-storage-driver)))
+                 (and (string? named) (string-trim-both named)))))
+    (cond
+      ((and given
+            (positive? (string-length given))
+            (not (string=? given "auto")))
+       given)
+      ((container-inside) "vfs")
+      (else #f))))
+
+(define (container-global-arguments runtime)
+  "Return the flags RUNTIME is given here, before its subcommand.
+
+Only podman has a storage driver to name here: docker's is the daemon's
+business, and a docker told a driver it does not have refuses to run at all."
+  (let ((driver (container-storage-driver)))
+    (if (and driver (eq? runtime 'podman))
+        (list (format #f "--storage-driver=~a" driver))
+        '())))
+
 (define (container-run-as runtime program arguments)
   "Return the shell string that runs PROGRAM with ARGUMENTS as the runtime's user.
 
@@ -422,7 +590,9 @@ whole of what ran, including which runtime it ran."
                                     (or (getenv "PATH")
                                         "/usr/local/bin:/usr/bin:/bin")))
                       '())
-                  (cons program arguments)))
+                  (cons program
+                        (append (container-global-arguments runtime)
+                                arguments))))
      " ")))
 
 (define* (container-command command
@@ -549,9 +719,23 @@ rather than letting the shell answer with `command not found'."
   (format #f "echo ~a >&2; exit 1"
           (shell-quote (string-append "byggsteg: " message))))
 
+(define (no-runtime-reason)
+  "Return the sentence that says why nothing can be built here.
+
+What a deployment can do about it depends on where byggsteg runs: a machine
+with no runtime wants one installed and named, and a container with no runtime
+wants one installed inside it, or the socket of the runtime that holds it
+mounted, which is the one thing it cannot install for itself."
+  (string-append
+   "no container runtime found; set BYGGSTEG_CONTAINER_RUNTIME to podman or docker"
+   (let ((inside (container-inside)))
+     (if inside
+         (format #f "; byggsteg runs inside a ~a container, where a runtime has to be installed or borrowed from the machine that holds it -- mount that machine's Docker socket at /var/run/docker.sock"
+                 inside)
+         ""))))
+
 (define (no-runtime-refusal)
-  (container-refusal
-   "no container runtime found; set BYGGSTEG_CONTAINER_RUNTIME to podman or docker"))
+  (container-refusal (no-runtime-reason)))
 
 (define* (container-build-command tags clone-dir
                                   #:key runtime)
@@ -647,6 +831,12 @@ bring it up with, or #f for the deployment's."
         (format #f "the clone keeps no compose file (compose.yaml, compose.yml, docker-compose.yaml or docker-compose.yml) in ~a"
                 clone-dir)))
       (else
+       ;; shortcut: a podman nested in a container is given its storage driver
+       ;; here, but `--cgroups=disabled' is a flag of `run' and compose starts
+       ;; the containers itself, so a stack brought up inside a container needs
+       ;; the compose provider to disable cgroups for it.  Pass it to the
+       ;; provider when a job that deploys a stack from inside a container is a
+       ;; case byggsteg is asked to support.
        (container-run-as runtime
                          (container-program runtime)
                          (append (list "compose" "-f" file "up" "-d")
@@ -655,20 +845,27 @@ bring it up with, or #f for the deployment's."
 ;;; ====== Saying what will happen ======
 
 (define (container-description)
-  "Return a line saying how this deployment builds, for `maak container-check'."
-  (let ((runtime (container-runtime))
-        (user (container-user))
-        (socket (container-socket-path)))
+  "Return the lines saying how this deployment builds, for `maak container-check'."
+  (let* ((runtime (container-runtime))
+         (user (container-user))
+         (socket (container-socket-path))
+         (inside (container-inside))
+         (driver (container-storage-driver))
+         (where (if inside
+                    (format #f "a ~a container, so the runtime is nested in it"
+                            inside)
+                    "this machine")))
     (if (eq? runtime 'none)
-        (string-append "no container runtime found; jobs run on this machine"
-                       " (set BYGGSTEG_CONTAINER_RUNTIME to name one)")
+        (format #f "~a~%inside:        ~a" (no-runtime-reason) where)
         (format #f
-                "runtime:       ~a (~a)~%user:          ~a~%socket:        ~a (~a)~%default image: ~a~%registry:      ~a"
+                "runtime:       ~a (~a)~%user:          ~a~%socket:        ~a (~a)~%inside:        ~a~%storage:       ~a~%default image: ~a~%registry:      ~a"
                 runtime
                 (or (container-program-path) "not found in PATH")
                 (or user "the user byggsteg runs as")
                 socket
-                (if (file-exists? socket) "present" "absent")
+                (if (socket-file? socket) "present" "absent")
+                where
+                (or driver "the runtime's own")
                 (or (container-image)
                     "none: jobs run on the machine unless they name one")
                 (or (container-registry)

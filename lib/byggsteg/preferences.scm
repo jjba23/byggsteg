@@ -36,6 +36,7 @@
                                job-container-user
                                job-container-image
                                job-container-network
+                               job-container-storage-driver
                                job-container-registry
                                testcontainers-ryuk-disabled?
                                testcontainers-host-override
@@ -121,6 +122,13 @@ means the deployment did not say, not that it wants to be called nothing."
 ;; Empty is the runtime's own default.
 (define job-container-network
   (make-parameter (deployment-setting "BYGGSTEG_CONTAINER_NETWORK" "")))
+
+;; The storage driver a podman nested in a container builds on.  Empty is
+;; `auto': vfs inside a container, where the overlay driver cannot lay a second
+;; overlay over the container's own, and the runtime's own choice on a machine.
+;; A deployment whose container is privileged enough for overlay names it.
+(define job-container-storage-driver
+  (make-parameter (deployment-setting "BYGGSTEG_CONTAINER_STORAGE_DRIVER" "")))
 
 ;; Where the images a job builds are published: a registry and the namespace
 ;; in it -- `docker.io/<account>' for Docker Hub, `ghcr.io/<owner>' for GitHub

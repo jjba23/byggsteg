@@ -37,15 +37,29 @@
   #:use-module (srfi srfi-13)
   #:export (spec))
 
-;; A socket that exists, so that readings about the environment can be taken
-;; without a container runtime running on the machine that runs the suite.
+;; A socket something is listening on, so that readings about the environment
+;; can be taken without a container runtime running on the machine that runs
+;; the suite.  It is a real unix socket and not a file with a socket's name:
+;; what byggsteg hands a job is a path it has read to be a socket, because a
+;; DOCKER_HOST that points at something else is a connection error delivered to
+;; every job.
+(define (listen-on path)
+  "Return a unix socket listening at PATH, kept open for the suite's lifetime."
+  (let ((server (socket PF_UNIX SOCK_STREAM 0))
+        (directory (dirname path)))
+    (unless (file-exists? directory)
+      (mkdir directory))
+    (if (file-exists? path)
+        (delete-file path) #t)
+    (bind server AF_UNIX path)
+    (listen server 1)
+    server))
+
 (define fake-socket
   (format #f "/tmp/byggsteg-container-spec-~a.sock"
           (getpid)))
 
-(unless (file-exists? fake-socket)
-  (call-with-output-file fake-socket
-    (lambda (port) (display "" port))))
+(define fake-socket-server (listen-on fake-socket))
 
 (define (word-list-in command)
   "The words COMMAND is made of, as far as a reading needs them.
@@ -81,8 +95,10 @@ not with the quotes."
                      #:workdir "/tmp/byggsteg-clone"
                      #:runtime runtime))
 
-(define podman-command (command-image))
-(define docker-command (command-image #:runtime 'docker))
+;; Read on a machine, whatever the machine running the suite is: an image built
+;; in a container is built differently (see the last suite).
+(define podman-command (on-a-machine (lambda () (command-image))))
+(define docker-command (on-a-machine (lambda () (command-image #:runtime 'docker))))
 
 (define (word-after command word)
   "The word immediately after WORD in COMMAND, or #f."
@@ -91,6 +107,18 @@ not with the quotes."
       ((or (null? words) (null? (cdr words))) #f)
       ((string=? (car words) word) (cadr words))
       (else (loop (cdr words))))))
+
+(define (holds? text needle)
+  (and (string-contains text needle) #t))
+
+(define (on-a-machine thunk)
+  "Call THUNK as a deployment on its own machine.
+
+No mark of a container is there and the `container' variable names none,
+whatever the machine running the suite happens to be."
+  (parameterize ((container-inside-markers '())
+                 (container-inside-named #f))
+    (thunk)))
 
 ;;; ====== A throwaway clone to build and bring up ======
 ;;;
@@ -150,11 +178,16 @@ not with the quotes."
   (string-append fake-bin ":" (or (getenv "PATH") "/usr/bin:/bin")))
 
 (define (with-fake-runtime thunk)
-  "Call THUNK with the throwaway runtime first on the PATH."
+  "Call THUNK with the throwaway runtime first on the PATH, on a machine.
+
+The marks of a container are read as absent: these are the readings of a
+deployment that builds on a machine of its own, and what it hands a job must
+not change because the machine running the suite happens to be a container.
+What a container changes is read in the suite below, which says so."
   (let ((saved (getenv "PATH")))
     (dynamic-wind
      (lambda () (setenv "PATH" spec-path))
-     thunk
+     (lambda () (on-a-machine thunk))
      (lambda () (setenv "PATH" saved)))))
 
 (define* (run-container-task #:key task (project "build-project"))
@@ -169,6 +202,221 @@ not with the quotes."
   (with-fake-runtime
       (lambda ()
         (step-result-stdout (run-container-task #:task task)))))
+
+;;; ====== A runtime inside a container ======
+;;;
+;;; byggsteg runs inside a container as often as not -- its own image is one --
+;;; and a job that names an image, or builds one, then needs a runtime that
+;;; works from in there.  Two ways are there to be had, and what byggsteg has
+;;; to do is tell them apart and make each one work:
+;;;
+;;;   docker in docker    the machine's Docker socket is mounted in, and the
+;;;                       API it serves is the one the runtime inside talks
+;;;                       to -- the same socket a testcontainers suite finds;
+;;;
+;;;   podman in podman    the podman inside the container is a runtime of its
+;;;                       own, daemonless, storing its images on the container's
+;;;                       filesystem -- where the overlay driver cannot lay a
+;;;                       second overlay over the first, so it builds on vfs.
+;;;
+;;; None of that is readable from a manual: it is what the machine byggsteg runs
+;;; on answers.  So the marks of a container are a parameter here, and the
+;;; readings give byggsteg a machine to answer for -- the same answers wherever
+;;; the suite runs, container or not.
+
+(define marker-directory (format #f "~a/marks" spec-root))
+
+(define (marker-for name)
+  "The file that marks byggsteg as being in the container NAME names."
+  (let ((path (format #f "~a/~a" marker-directory name)))
+    (unless (file-exists? marker-directory)
+      (mkdir marker-directory))
+    (unless (file-exists? path)
+      (write-text path ""))
+    path))
+
+;; The marks of the container these readings take byggsteg to be in.
+(define container-marks
+  `((,(marker-for ".containerenv") . podman)))
+
+;; A file that is there where a socket is looked for, and is not one.
+(define plain-file (format #f "~a/not-a-socket" spec-root))
+
+(unless (file-exists? plain-file)
+  (write-text plain-file "not a socket\n"))
+
+;; Two sockets that something is listening on: one where a docker daemon leaves
+;; its own, one where a podman serves its API.
+(define docker-socket (format #f "~a/docker.sock" spec-root))
+(define docker-socket-server (listen-on docker-socket))
+
+(define podman-socket (format #f "~a/podman/podman.sock" spec-root))
+(define podman-socket-server (listen-on podman-socket))
+
+(define (inside-readings)
+  "The container byggsteg reads itself to be running in."
+  (list (list 'a-machine-has-no-mark
+              (on-a-machine (lambda () (container-inside))))
+        (list 'a-podman-mark
+              (parameterize ((container-inside-markers container-marks))
+                (container-inside)))
+        (list 'a-docker-mark
+              (parameterize ((container-inside-markers
+                              `((,(marker-for ".dockerenv") . docker))))
+                (container-inside)))
+        (list 'the-container-variable
+              (parameterize ((container-inside-markers '())
+                             (container-inside-named 'lxc))
+                (container-inside)))))
+
+(define (socket-path-readings)
+  "The socket a job is pointed at, and what makes a path a socket."
+  (list (list 'docker-serves-its-own
+              (parameterize ((container-runtime-override 'docker)
+                             (container-docker-host #f))
+                (container-socket-path)))
+        (list 'podman-serves-one-per-account
+              (parameterize ((container-runtime-override 'podman)
+                             (container-docker-host #f)
+                             (job-container-user ""))
+                (string-suffix? "/podman/podman.sock"
+                                (container-socket-path))))
+        (list 'docker-host-wins
+              (parameterize ((container-runtime-override 'docker)
+                             (container-docker-host
+                              (string-append "unix://" fake-socket)))
+                (container-socket-path)))
+        (list 'a-file-that-is-not-a-socket
+              (parameterize ((container-runtime-override 'podman)
+                             (container-docker-host
+                              (string-append "unix://" plain-file))
+                             (job-container-user ""))
+                (container-environment)))
+        (list 'a-socket-is-handed-out
+              (parameterize ((container-runtime-override 'podman)
+                             (container-docker-host
+                              (string-append "unix://" fake-socket))
+                             (job-container-user ""))
+                (holds? (string-join (container-environment) " ")
+                        (format #f "DOCKER_HOST=unix://~a" fake-socket))))))
+
+(define (served-runtime-readings)
+  "Which runtime `auto' takes when a socket is here to decide it."
+  (with-fake-runtime
+      (lambda ()
+        (list (list 'a-docker-socket-names-docker
+                    (parameterize ((container-runtime-override #f)
+                                   (job-container-runtime "auto")
+                                   (container-docker-host
+                                    (string-append "unix://" docker-socket)))
+                      (container-runtime)))
+              (list 'a-podman-socket-names-podman
+                    (parameterize ((container-runtime-override #f)
+                                   (job-container-runtime "auto")
+                                   (container-docker-host
+                                    (string-append "unix://" podman-socket)))
+                      (container-runtime)))
+              (list 'no-socket-takes-podman
+                    (parameterize ((container-runtime-override #f)
+                                   (job-container-runtime "auto")
+                                   (container-docker-host #f))
+                      (container-runtime)))))))
+
+(define (nested-storage-readings)
+  "The storage driver a podman nested in a container builds on."
+  (let* ((build-command (lambda args
+                          (apply container-command "maak test"
+                                 #:image "alpine"
+                                 #:workdir "/tmp"
+                                 args)))
+         (on-a-machine-command
+          (on-a-machine
+           (lambda ()
+             (parameterize ((container-runtime-override 'podman))
+               (build-command)))))
+         (nested
+          (parameterize ((container-inside-markers container-marks)
+                         (container-runtime-override 'podman))
+            (build-command)))
+         (named
+          (parameterize ((container-inside-markers container-marks)
+                         (container-runtime-override 'podman)
+                         (job-container-storage-driver "overlay"))
+            (build-command)))
+         (nested-docker
+          (parameterize ((container-inside-markers container-marks)
+                         (container-runtime-override 'docker))
+            (build-command))))
+    (list (list 'a-machine-adds-no-driver
+                (has-word? on-a-machine-command "--storage-driver=vfs"))
+          (list 'a-nested-podman-builds-on-vfs
+                (has-word? nested "--storage-driver=vfs"))
+          (list 'and-the-flag-is-the-runtime-s-own
+                (word-after (string-join (word-list-in nested) " ")
+                            "--storage-driver=vfs"))
+          (list 'a-deployment-can-name-another
+                (has-word? named "--storage-driver=overlay"))
+          (list 'docker-has-no-driver-flag
+                (has-word? nested-docker "--storage-driver=vfs"))
+          ;; The other half of a podman nested in a container: the cgroup a
+          ;; container is started in is the container's own, and is not its to
+          ;; write, so the containers it starts are started without one.
+          (list 'a-nested-podman-starts-without-cgroups
+                (has-word? nested "--cgroups=disabled"))
+          (list 'a-machine-keeps-its-cgroups
+                (not (has-word? on-a-machine-command "--cgroups=disabled")))
+          (list 'docker-has-no-cgroups-flag
+                (not (has-word? nested-docker "--cgroups=disabled"))))))
+
+(define (refusal-and-description-readings)
+  "What a deployment that cannot build says, and what container-check prints."
+  (list
+   (list 'a-container-says-where-a-runtime-is
+         (holds? (parameterize ((container-inside-markers container-marks))
+                   (container-build-command (list "localhost/x:trunk")
+                                            build-clone
+                                            #:runtime 'none))
+                 "Docker socket"))
+   (list 'a-machine-says-what-to-name
+         (holds? (on-a-machine
+                  (lambda ()
+                    (container-build-command (list "localhost/x:trunk")
+                                             build-clone
+                                             #:runtime 'none)))
+                 "BYGGSTEG_CONTAINER_RUNTIME"))
+   (list 'a-machine-is-not-a-container
+         (holds? (on-a-machine
+                  (lambda ()
+                    (parameterize ((container-runtime-override 'podman)
+                                   (container-docker-host #f)
+                                   (job-container-user ""))
+                      (container-description))))
+                 "this machine"))
+   (list 'and-its-driver-is-the-runtime-s
+         (holds? (on-a-machine
+                  (lambda ()
+                    (parameterize ((container-runtime-override 'podman)
+                                   (container-docker-host #f)
+                                   (job-container-user ""))
+                      (container-description))))
+                 "the runtime's own"))
+   (list 'a-container-says-so
+         (holds? (parameterize ((container-inside-markers container-marks)
+                                (container-runtime-override 'podman)
+                                (container-docker-host #f)
+                                (job-container-user ""))
+                   (container-description))
+                 "a podman container"))
+   (list 'and-names-the-driver-it-nests-with
+         (let ((description
+                (parameterize ((container-inside-markers container-marks)
+                               (container-runtime-override 'podman)
+                               (container-docker-host #f)
+                               (job-container-user ""))
+                  (container-description))))
+           (and (holds? description "storage:")
+                (holds? description "vfs")
+                #t)))))
 
 (define container-suite
   (suite "Container Suite"
@@ -634,5 +882,61 @@ not with the quotes."
                                  #t)
                             #:name "the command runs in the job's clone"))))
 
+(define nested-suite
+  (suite "Container in a container"
+         ;; The readings take the marks of a container and the environment as
+         ;; arguments, and one of them puts a throwaway runtime on PATH, which
+         ;; is a machine-wide setting: they run one at a time.
+         #:shuffle? #f
+         #:concurrent? #f
+         (test "Byggsteg reads the container it runs in"
+               (assert-equal #:name
+                "the marks a container leaves say which container it is"
+                #:expect '((a-machine-has-no-mark #f)
+                           (a-podman-mark podman)
+                           (a-docker-mark docker)
+                           (the-container-variable lxc))
+                #:got (inside-readings)))
+         (test "A runtime serves its own socket, and only a socket is handed out"
+               (assert-equal #:name
+                "the socket of the runtime here is the one a job is pointed at"
+                #:expect (list (list 'docker-serves-its-own
+                                     "/var/run/docker.sock")
+                               (list 'podman-serves-one-per-account #t)
+                               (list 'docker-host-wins fake-socket)
+                               (list 'a-file-that-is-not-a-socket '())
+                               (list 'a-socket-is-handed-out #t))
+                #:got (socket-path-readings)))
+         (test "A socket that is here decides which runtime `auto' takes"
+               (assert-equal #:name
+                "the runtime a socket here serves wins over the one merely installed"
+                #:expect '((a-docker-socket-names-docker docker)
+                           (a-podman-socket-names-podman podman)
+                           (no-socket-takes-podman podman))
+                #:got (served-runtime-readings)))
+         (test "A podman nested in a container builds on vfs"
+               (assert-equal #:name
+                "the runtime picks its driver on a machine, and vfs nested"
+                #:expect '((a-machine-adds-no-driver #f)
+                           (a-nested-podman-builds-on-vfs #t)
+                           (and-the-flag-is-the-runtime-s-own "run")
+                           (a-deployment-can-name-another #t)
+                           (docker-has-no-driver-flag #f)
+                           (a-nested-podman-starts-without-cgroups #t)
+                           (a-machine-keeps-its-cgroups #t)
+                           (docker-has-no-cgroups-flag #t))
+                #:got (nested-storage-readings)))
+         (test "What cannot build says where a runtime would be"
+               (assert-equal #:name
+                "a container names the socket to mount, a machine the setting to set"
+                #:expect '((a-container-says-where-a-runtime-is #t)
+                           (a-machine-says-what-to-name #t)
+                           (a-machine-is-not-a-container #t)
+                           (and-its-driver-is-the-runtime-s #t)
+                           (a-container-says-so #t)
+                           (and-names-the-driver-it-nests-with #t))
+                #:got (refusal-and-description-readings)))))
+
 (define (spec)
-  (veritas-run container-suite))
+  (veritas-run container-suite)
+  (veritas-run nested-suite))

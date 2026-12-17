@@ -264,10 +264,14 @@ LABEL org.opencontainers.image.title="byggsteg" \
 # `--no-chown' keeps apk from asking the build runner's user namespace for
 # ownerships it does not map (Alpine's linux-pam ships a file owned by the
 # shadow group); the files stay root's, which is what the image wants.
+# `podman' is the runtime a nested job's containers are started by (podman in
+# podman), and `sudo' is what `BYGGSTEG_CONTAINER_USER' runs it through: a
+# deployment that names an unprivileged build account on a daemon that is root
+# needs both.
 RUN apk add --no-cache --no-chown \
         guile guile-readline guile-json guile-gcrypt guile-sqlite3 \
         libcurl libgcrypt sqlite-libs nss nspr argon2-libs libltdl \
-        bash coreutils ca-certificates git podman \
+        bash coreutils ca-certificates git podman sudo \
         sqlite tar gzip make tzdata
 
 COPY --from=builder /usr/share/guile/site /usr/share/guile/site

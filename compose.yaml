@@ -25,6 +25,25 @@
 # host.port = 50002 in conf/production.conf), which is what a reverse proxy in
 # front of it connects to, so the container shares the host's network rather
 # than publishing a port.
+# A job that names an image, and the container tasks, need a runtime inside this
+# container.  byggsteg finds the one that is there and says which in
+# `maak container-check'; there are two ways to give it one, and neither is on
+# by default:
+#
+#   podman in podman   the image carries podman, so a container given the
+#                      privileges a nested runtime needs starts its own -- and
+#                      stores its images on vfs, since overlay cannot be laid
+#                      over overlay:
+#
+#                        privileged: true
+#
+#   docker in docker   the machine's Docker socket is mounted in, and the docker
+#                      CLI that talks to it is installed in a derived image; the
+#                      socket is the API a job's testcontainers suite finds:
+#
+#                        volumes:
+#                          - /var/run/docker.sock:/var/run/docker.sock
+#
 services:
   byggsteg:
     image: localhost/byggsteg:latest

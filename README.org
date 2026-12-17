@@ -1358,10 +1358,11 @@ A job that names no image runs on the machine, exactly as it did before this exi
 
 | Variable                        | What it says                                                                 |
 |---------------------------------+-------------------------------------------------------------------------------|
-| ~BYGGSTEG_CONTAINER_RUNTIME~    | ~auto~ (the default), ~podman~, ~docker~ or ~none~. ~auto~ takes the runtime that is installed, and runs on the machine when neither is. |
+| ~BYGGSTEG_CONTAINER_RUNTIME~    | ~auto~ (the default), ~podman~, ~docker~ or ~none~. ~auto~ takes the runtime a socket here is served by, and otherwise the one that is installed; it runs on the machine when there is neither. |
 | ~BYGGSTEG_CONTAINER_USER~       | The account the runtime is run as, through ~sudo -u~. A deployment whose daemon is ~root~ names an unprivileged account here, and the containers are that account's -- rootless, with no privilege borrowed from the daemon. Empty runs the runtime as byggsteg. |
 | ~BYGGSTEG_CONTAINER_IMAGE~      | The image a job that names none is built in. Empty is no default, so such a job runs on the machine. |
 | ~BYGGSTEG_CONTAINER_NETWORK~    | The ~--network~ a build joins. Empty is the runtime's default. |
+| ~BYGGSTEG_CONTAINER_STORAGE_DRIVER~ | The storage driver a podman nested in a container builds on. ~auto~ (the default) is ~vfs~ inside a container and the runtime's own choice on a machine; see [[*A runtime inside a container]]. |
 | ~BYGGSTEG_CONTAINER_REGISTRY~   | Where the images a clone builds are published: a registry and the namespace in it, ~docker.io/<account>~ for Docker Hub or ~ghcr.io/<owner>~ for GitHub Packages. Empty keeps them in this machine's store, and a push or a pull is then refused. See [[*Publishing an image]]. |
 
 What a deployment would do is one command away, and the answer is the machine's rather than the manual's:
@@ -1371,12 +1372,57 @@ maak container-check
 # runtime:       podman (/run/current-system/profile/bin/podman)
 # user:          byggsteg-runner
 # socket:        /run/user/998/podman/podman.sock (present)
+# inside:        this machine
+# storage:       the runtime's own
 # default image: none: jobs run on the machine unless they name one
 # registry:      none: images stay in this machine's store
 # 'sudo' '-u' 'byggsteg-runner' ... 'podman' 'run' '--rm' '--userns=keep-id' ...
 #+end_src
 
 Nothing is started by it: ~container-check~ prints the reading and the command a build would run.
+
+*** A runtime inside a container
+
+Byggsteg is an image as well as a checkout, and a deployment of that image runs inside a container of its own.  A job that names an image, and every container task, then needs a runtime *in there*, and byggsteg reads which one it has rather than being told: a container leaves a mark byggsteg looks for (Docker's ~/.dockerenv~, Podman's ~/run/.containerenv~, the ~container~ variable systemd sets, and the ~/.byggsteg-container~ the image writes itself), and the socket a runtime serves says which one is reachable.
+
+There are two ways to have a runtime in there, and each is a line of the deployment's own compose file:
+
+#+begin_src yaml
+services:
+  byggsteg:
+    image: ghcr.io/jjba23/byggsteg:latest
+    # podman in podman: the image carries podman, so a container given the
+    # privileges a nested runtime needs starts its own.
+    privileged: true
+#+end_src
+
+#+begin_src yaml
+services:
+  byggsteg:
+    image: ghcr.io/jjba23/byggsteg:latest
+    # docker in docker: the machine's Docker socket is mounted in, and the
+    # docker CLI that talks to it is in a derived image of this one.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+#+end_src
+
+*Podman in podman* needs no daemon: the podman inside the container is a runtime of its own, and what it needs is the privileges a nested runtime asks for, which is what ~privileged: true~ gives it.  Two other things it cannot do the way podman normally does, and byggsteg does both for it.  Its storage lies on the container's filesystem, where the overlay driver cannot lay a second overlay over the container's own, so a nested podman is run with ~--storage-driver=vfs~ -- that works everywhere and copies every layer, and a deployment whose container is privileged enough for overlay names it instead with ~BYGGSTEG_CONTAINER_STORAGE_DRIVER=overlay~.  And the cgroup a container is started in is the container byggsteg runs in, which is not its to write, so the containers a nested podman starts are started with ~--cgroups=disabled~; a job that brings a compose stack up inside a container is the one thing left to the compose provider.
+
+*Docker in docker* is a socket: the machine's daemon is reachable at ~/var/run/docker.sock~ inside the container, and byggsteg finds it there, uses it, and mounts it into the containers a job builds in -- which is also the API a testcontainers suite inside a job connects to.  The byggsteg image carries podman rather than docker, so this one wants a derived image with the docker CLI in it; ~maak container-check~ says whether the docker that is installed can talk to the socket that is mounted.
+
+Nothing else about a job changes in either case: the clone is mounted where it already is, the tasks and the log are the same, and what byggsteg changes is the runtime it runs and the flags that runtime is given.  A socket is read to be a socket and not merely a path that exists, so a file left behind where a socket used to be is not handed to a job as a ~DOCKER_HOST~ that would go nowhere.
+
+#+begin_src sh
+# what the container byggsteg runs in reads as
+maak container-check
+# runtime:       podman (/usr/bin/podman)
+# user:          the user byggsteg runs as
+# socket:        /run/podman/podman.sock (absent)
+# inside:        a podman container, so the runtime is nested in it
+# storage:       vfs
+#+end_src
+
+A deployment with neither a socket nor a runtime inside the container says so in the job's log, and names the two ways out: install podman in the image, or mount the socket of the machine that holds it.
 
 *** Building and deploying the containers a clone declares
 
@@ -1448,7 +1494,7 @@ Podman keeps the login in ~$XDG_RUNTIME_DIR/containers/auth.json~, Docker in ~$H
 
 *** testcontainers, and the Docker API socket
 
-A test suite that starts a database, a queue or an SMTP server in a container speaks the Docker API, not the CLI, and it finds that API by connecting to a socket named by ~DOCKER_HOST~. Byggsteg discovers that socket rather than asking for it: ~DOCKER_HOST~ when the deployment named one, and otherwise the runtime user's own socket, ~/run/user/<uid>/podman/podman.sock~.
+A test suite that starts a database, a queue or an SMTP server in a container speaks the Docker API, not the CLI, and it finds that API by connecting to a socket named by ~DOCKER_HOST~. Byggsteg discovers that socket rather than asking for it: ~DOCKER_HOST~ when the deployment named one, and otherwise the socket of the runtime it builds with -- ~/var/run/docker.sock~ for docker, ~/run/user/<uid>/podman/podman.sock~ for a podman of that account, ~/run/podman/podman.sock~ for a rootful one.  It is read to be a socket and not only a path that is there, so a stale file is no ~DOCKER_HOST~ at all.
 
 When the socket exists, every job's commands are handed it, together with the variables testcontainers reads:
 
@@ -1462,7 +1508,7 @@ A job that names ~DOCKER_HOST~ itself keeps its own: the variables byggsteg adds
 
 Ryuk is testcontainers' reaper: a container that mounts the socket and removes other containers' leftovers. It is the part of testcontainers that most often cannot start against a rootless runtime, so it is disabled unless a deployment asks for it with ~BYGGSTEG_TESTCONTAINERS_RYUK_DISABLED=0~. A suite that runs inside the build container finds the same socket there, because it is mounted at the same path.
 
-The socket is served by the machine, not by byggsteg: on a Guix System it is a ~podman system service~ Shepherd unit per user (see ~(wolk-jjba containers)~ in the wolk-jjba repository). A deployment on another distribution can get the same socket with ~systemctl --user enable --now podman.socket~ or by running ~podman system service --time=0 unix://$XDG_RUNTIME_DIR/podman/podman.sock~ once.
+The socket is served by the machine, not by byggsteg: on a Guix System it is a ~podman system service~ Shepherd unit per user (see ~(wolk-jjba containers)~ in the wolk-jjba repository). A deployment on another distribution can get the same socket with ~systemctl --user enable --now podman.socket~ or by running ~podman system service --time=0 unix://$XDG_RUNTIME_DIR/podman/podman.sock~ once.  A deployment of byggsteg's own image borrows one instead: see [[*A runtime inside a container]].
 
 ------------------
 
@@ -1539,7 +1585,7 @@ The knobs byggsteg's worker and pages are tuned with are parameters in ~lib/bygg
 
 The two things a deployment has to be able to move -- where the clones are made and where the tarballs are written -- are read from the environment as well, as are the public address of the deployment (~BYGGSTEG_PUBLIC_URL~), the file the server loads as ~(byggsteg env)~ (~BYGGSTEG_ENV~) and the database the server and the command-line tasks act on (~BYGGSTEG_DB~).  Those two are what point a container at what it mounted; see [[*Running it in a container]].
 
-How a job that names an image is built is read the same way: ~BYGGSTEG_CONTAINER_RUNTIME~, ~BYGGSTEG_CONTAINER_USER~, ~BYGGSTEG_CONTAINER_IMAGE~, ~BYGGSTEG_CONTAINER_NETWORK~ and ~BYGGSTEG_CONTAINER_REGISTRY~ are the parameters ~job-container-runtime~, ~job-container-user~, ~job-container-image~, ~job-container-network~ and ~job-container-registry~, and their defaults are "auto", "the user byggsteg runs as", "no default image", "the runtime's own network" and "no registry". See [[*Building in containers]].
+How a job that names an image is built is read the same way: ~BYGGSTEG_CONTAINER_RUNTIME~, ~BYGGSTEG_CONTAINER_USER~, ~BYGGSTEG_CONTAINER_IMAGE~, ~BYGGSTEG_CONTAINER_NETWORK~, ~BYGGSTEG_CONTAINER_STORAGE_DRIVER~ and ~BYGGSTEG_CONTAINER_REGISTRY~ are the parameters ~job-container-runtime~, ~job-container-user~, ~job-container-image~, ~job-container-network~, ~job-container-storage-driver~ and ~job-container-registry~, and their defaults are "auto", "the user byggsteg runs as", "no default image", "the runtime's own network", "auto" and "no registry". See [[*Building in containers]].
 
 The locale a job's commands are run in is read that way too. A daemon started from a service, a container or a system unit is usually started without one, and a command started without one reads and writes in ~C~: a compiler writes ~?~ where a source file held an accent, a test suite reports a diff of question marks, and the log a reader opens says the build printed ~?~ rather than what it printed. So byggsteg names ~C.UTF-8~ -- no language, and the encoding its own logs, pages and terminal are in -- for a job whose deployment, and whose own ~env~ field, named no locale. A deployment that wants its jobs read in another language, or one that has to hand a job the environment exactly as it stands, names ~LANG~, ~LC_ALL~ or ~LC_CTYPE~ in the environment byggsteg is started in, or in the job's own ~env~ field (see [[*Fields of a job]]); a variable both of them set is the job's. An empty naming is not a naming: ~LANG=~ is how a shell or a unit file that wanted a locale and had none says so, and it leaves byggsteg's own name in place.
 
