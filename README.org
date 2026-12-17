@@ -1281,7 +1281,13 @@ The artifact directory belongs to byggsteg: its queue worker removes what the da
 
 ** Running it in a container
 
-Byggsteg is a self-contained Podman image as well as a checkout: the release's source, GNU Artanis and every Guile library the project pins, installed on Alpine Linux by `Containerfile` and started by `/app/serve`.  Nothing in the image comes from a Guix store or from the host it is built on, so neither the build nor the deployment needs Guix.
+Byggsteg is a self-contained Podman image as well as a checkout: the release's source, GNU Artanis and every Guile library the project pins, installed on Alpine Linux by `Containerfile` and started by `/app/serve`.  Nothing in the image comes from a Guix store or from the host it is built on, so neither the build nor the deployment needs Guix.  Every release is published to GitHub Packages from its tag:
+
+#+begin_src sh
+podman pull ghcr.io/jjba23/byggsteg:latest
+#+end_src
+
+`.github/workflows/container.yml` builds `Containerfile` on every push to =trunk=, and publishes a =v*= tag to ~ghcr.io/jjba23/byggsteg~ as the version and ~latest~, so a machine that runs the published image names ~ghcr.io/jjba23/byggsteg:latest~ in its ~compose.yaml~ instead of the local tag and ~podman compose up -d~ pulls it.
 
 #+begin_src sh
 maak container-image
