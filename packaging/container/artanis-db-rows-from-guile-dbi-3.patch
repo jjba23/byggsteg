@@ -1,0 +1,44 @@
+artanis: read the rows of guile-dbi 3, and the answer a query that matched nothing
+
+`(artanis db)' reads a result set by asking the driver, after each
+`dbi-get_row', what it just did, and it knows two answers: "row fetched"
+and "row end".  Anything else is a failed read and the whole query throws
+-- which is a 500 on every page that reads the database.
+
+That is the vocabulary of guile-dbi 2.x.  The drivers of guile-dbi 3.x
+report a fetched row as whatever the last C call happened to leave in the
+status -- "symbol loaded", "query ok" -- and report a query that matched
+nothing as "missing stmt" with a failure code, because the SQLite driver
+steps the statement once when it is prepared and finalizes it as soon as
+it finds there is nothing to fetch.  So under 3.x every query threw on its
+first row, and every query that should have answered "no rows" threw too.
+
+Guix carries guile-dbi 2.1.8, so `manifest.scm' never needed this; the
+container image builds 3.3.0, which is why the image patches it in.
+
+--- a/artanis/db.scm
++++ b/artanis/db.scm
+@@ -470,9 +470,9 @@
+     (let lp((next (dbi-get_row (<connection>-conn conn))) (result '()))
+       (let ((reason (db-conn-returned-reason conn)))
+         (match reason
+-          ("row end"
++          ((or "row end" "missing stmt")
+            (reverse! result))
+-          ("row fetched"
++          ((or "row fetched" "symbol loaded" "query ok")
+            (lp (dbi-get_row (<connection>-conn conn)) (cons next result)))
+           (else
+            (throw 'artanis-err 500 DB-get-all-rows
+@@ -502,9 +502,9 @@
+              (result '()))
+       (let ((reason (db-conn-returned-reason conn)))
+         (match reason
+-          ("row end"
++          ((or "row end" "missing stmt")
+            (reverse! result))
+-          ("row fetched"
++          ((or "row fetched" "symbol loaded" "query ok")
+            (if (>= cnt n)
+                (reverse! result)
+                (lp (dbi-get_row (<connection>-conn conn))

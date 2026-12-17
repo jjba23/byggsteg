@@ -188,16 +188,23 @@ RUN set -eu; \
 #     installs them at;
 #   - `(artanis security nss)' binds the NSPR library by that path too.
 #
+# And the patch beside this file, which `manifest.scm' has no counterpart for:
+# the driver in this image is guile-dbi 3.3.0, whose SQLite driver calls a
+# fetched row "symbol loaded" rather than "row fetched" and an empty result
+# "missing stmt", so `(artanis db)' would otherwise throw on every read.
+#
 # `ACLOCAL_PATH' adds gettext's m4 directory, where Alpine installs the
 # `AC_LIB_LINKFLAGS_FROM_LIBS' macro guile.m4 asks for.  `.tarball-version' is
 # what `git-version-gen' reads outside a git checkout.
 ADD https://github.com/NalaGinrut/artanis/archive/4d78283306e7e276f9ab0e1bf65b84e5a1a0a81e.tar.gz /tmp/artanis.tar.gz
+COPY packaging/container/artanis-db-rows-from-guile-dbi-3.patch /tmp/
 RUN set -eu; \
     echo "c4df71127d089105152990f18b9c99b2fcfa4ffbf0bd1b128b9a79b6bb6fd26e  /tmp/artanis.tar.gz" \
       | sha256sum -c -; \
     mkdir -p /tmp/artanis; \
     tar xzf /tmp/artanis.tar.gz -C /tmp/artanis --strip-components=1; \
     cd /tmp/artanis; \
+    patch -p1 < /tmp/artanis-db-rows-from-guile-dbi-3.patch; \
     echo "1.3.0" > .tarball-version; \
     sed -i 's|(ffi-binding "libnss3"|(ffi-binding "/usr/lib/libnss3.so"|' \
       artanis/security/nss.scm; \
@@ -214,7 +221,8 @@ RUN set -eu; \
     ./configure --prefix=/usr; \
     make -j"$(nproc)"; \
     make install; \
-    rm -rf /tmp/artanis /tmp/artanis.tar.gz
+    rm -rf /tmp/artanis /tmp/artanis.tar.gz \
+           /tmp/artanis-db-rows-from-guile-dbi-3.patch
 
 # GNU time, for the usage line a job's log measures.
 ADD https://ftp.gnu.org/gnu/time/time-1.9.tar.gz /tmp/time.tar.gz
