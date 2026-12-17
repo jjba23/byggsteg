@@ -269,6 +269,11 @@ COPY --from=builder /usr/lib/libguile-dbd-sqlite3.so* /usr/lib/
 COPY --from=builder /usr/bin/art /usr/bin/art
 COPY --from=builder /usr/bin/mutastructura /usr/bin/mutastructura
 COPY --from=builder /usr/bin/maak /usr/bin/maak
+# The base image's `/usr/bin/time` is a busybox symlink.  Copying GNU time over
+# it follows the link on BuildKit and replaces `/bin/busybox`, which leaves
+# every later `RUN` -- and the image's `/bin/sh` -- as GNU time.  The link goes
+# first, so the copy has a name of its own to write.
+RUN rm -f /usr/bin/time
 COPY --from=builder /usr/bin/time /usr/bin/time
 COPY --from=builder /usr/share/resources /usr/share/resources
 COPY --from=builder /usr/share/mutastructura /usr/share/mutastructura
