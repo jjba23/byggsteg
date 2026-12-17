@@ -32,6 +32,8 @@
                         pull-and-deploy-step
                         container-build-step
                         container-compose-step
+                        container-push-step
+                        container-pull-step
                         git-details-step
                         sys-details-step
                         clone-repo-step
@@ -463,18 +465,45 @@ a Makefile asked for Make with it."
                      #:env env)))
 
 (define* (container-build-step #:key project branch-name (env #f) (runtime #f))
-  "Build the job's clone into an image, tagged for the project and branch.
+  "Build the job's clone into an image, named for the project and branch.
 
 The build is run where byggsteg runs and not inside the job's own `image':
 it is this machine's runtime and its image store the image is built into.
-Nothing is pushed -- a job that ships an image does that itself, in a command
-it writes -- so what this leaves is a new image under
-`localhost/<project>:<branch>' on the machine that built it."
+The image is tagged `localhost/<project>:<branch>', and -- when the deployment
+named a registry with BYGGSTEG_CONTAINER_REGISTRY -- with the reference it is
+published to as well, so the `container-push' of the same job sends the image
+this step just built."
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name))
-         (tag (container-image-tag project branch-name)))
+         (tags (container-image-tags project branch-name)))
     (do-in-clone-dir clone-dir
-                     (list (container-build-command tag clone-dir
+                     (list (container-build-command tags clone-dir
+                                                    #:runtime runtime))
+                     #:env env)))
+
+(define* (container-push-step #:key project branch-name (env #f) (runtime #f))
+  "Push the image of the project's branch to the registry the deployment named.
+
+The image is the one the build of this job tagged -- the registry's reference
+-- and what authenticates it is the runtime's own session, logged in as the
+account the builds run as: a token never passes through a job."
+  (let* ((clone-dir (string-append (job-clone-location) project "/"
+                                   branch-name)))
+    (do-in-clone-dir clone-dir
+                     (list (container-push-command project branch-name
+                                                    #:runtime runtime))
+                     #:env env)))
+
+(define* (container-pull-step #:key project branch-name (env #f) (runtime #f))
+  "Pull the image of the project's branch from the registry a push sends it to.
+
+For a machine that runs the image rather than building it: the pull leaves
+it under the same registry reference, which is what a compose file naming
+the registry's image brings up."
+  (let* ((clone-dir (string-append (job-clone-location) project "/"
+                                   branch-name)))
+    (do-in-clone-dir clone-dir
+                     (list (container-pull-command project branch-name
                                                     #:runtime runtime))
                      #:env env)))
 

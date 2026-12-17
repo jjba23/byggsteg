@@ -188,6 +188,21 @@ the task's prefix."
                              #:runtime (container-task-runtime task)
                              #:build? #t))
 
+    ;; Publishing: the image the clone's build tagged, sent to the registry
+    ;; the deployment named, and the same reference fetched back on a machine
+    ;; that runs it rather than builds it.
+    ((member task '("container-push" "podman-push" "docker-push"))
+     (container-push-step #:project project
+                          #:branch-name branch-name
+                          #:env env
+                          #:runtime (container-task-runtime task)))
+
+    ((member task '("container-pull" "podman-pull" "docker-pull"))
+     (container-pull-step #:project project
+                          #:branch-name branch-name
+                          #:env env
+                          #:runtime (container-task-runtime task)))
+
     ;; Everything else is a target in the clone -- a known one, or one
     ;; the project invented.  A name nobody has heard of is not a
     ;; fallback to `make build' any more: it is the target it names, and

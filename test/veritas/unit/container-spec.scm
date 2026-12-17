@@ -369,7 +369,7 @@ not with the quotes."
                                 (lambda ()
                                   (word-list-in
                                    (container-build-command
-                                    "localhost/build-project:trunk"
+                                    (list "localhost/build-project:trunk")
                                     build-clone
                                     #:runtime 'podman))))))
                  (assert-true (string-suffix? "/podman" (car words))
@@ -390,7 +390,7 @@ not with the quotes."
                                        (lambda ()
                                          (word-after
                                           (container-build-command
-                                           "localhost/docker-project:trunk"
+                                           (list "localhost/docker-project:trunk")
                                            docker-clone
                                            #:runtime 'podman)
                                           "-f")))
@@ -401,15 +401,16 @@ not with the quotes."
                                    "/docker"
                                    (car (word-list-in
                                          (container-build-command
-                                          "localhost/build-project:trunk"
+                                          (list "localhost/build-project:trunk")
                                           build-clone
                                           #:runtime 'docker))))))
                             #:name "and docker builds when docker is the runtime"))
 
          (test "A clone with nothing to build says so"
-               (let ((command (container-build-command "localhost/bare:trunk"
-                                                       bare-clone
-                                                       #:runtime 'podman)))
+               (let ((command (container-build-command
+                               (list "localhost/bare:trunk")
+                               bare-clone
+                               #:runtime 'podman)))
                  (assert-true (and (string-contains command "Containerfile") #t)
                               #:name "the refusal names the file that is missing")
                  (assert-true (and (string-contains command "exit 1") #t)
@@ -463,7 +464,7 @@ not with the quotes."
 
          (test "No runtime is said plainly rather than run as a shell error"
                (let ((command (container-build-command
-                               "localhost/build-project:trunk"
+                               (list "localhost/build-project:trunk")
                                build-clone
                                #:runtime 'none)))
                  (assert-true (and (string-contains command
@@ -480,7 +481,121 @@ not with the quotes."
                (assert-equal #:expect "localhost/build-project:feature-x"
                              #:got (container-image-tag "build-project"
                                                         "feature/x")
-                             #:name "a branch with a slash is one word of a tag"))
+                             #:name "a branch with a slash is one word of a tag")
+               ;; A repository name is lower case and holds neither a slash nor
+               ;; a space, and a tag holds no slash either: a reference is a
+               ;; thing a registry reads, so it is made one word of it here.
+               (assert-equal #:expect "localhost/build-project:release-1.0"
+                             #:got (container-image-tag "Build Project"
+                                                        "release/1.0")
+                             #:name "a project or branch that is not a word of a reference is made one"))
+
+         (test "A deployment that names a registry builds for it too"
+               (assert-equal #:expect '("localhost/build-project:trunk")
+                             #:got (container-image-tags "build-project" "trunk")
+                             #:name "nothing named, nothing to publish to")
+               (assert-false (container-published-tag "build-project" "trunk")
+                             #:name "and no reference to push or pull")
+               (parameterize ((job-container-registry "ghcr.io/acme"))
+                 (assert-equal #:expect '("localhost/build-project:trunk"
+                                          "ghcr.io/acme/build-project:trunk")
+                               #:got (container-image-tags "build-project"
+                                                           "trunk")
+                               #:name "a registry adds the reference it is published to")
+                 (assert-equal #:expect "ghcr.io/acme/build-project:trunk"
+                               #:got (container-published-tag "build-project"
+                                                              "trunk")
+                               #:name "which is the registry, the project and the branch")
+                 (assert-true (has-word? (container-build-command
+                                          (container-image-tags "build-project"
+                                                                "trunk")
+                                          build-clone
+                                          #:runtime 'podman)
+                                         "ghcr.io/acme/build-project:trunk")
+                              #:name "and the build tags the image for both"))
+               (parameterize ((job-container-registry "docker.io/acme/"))
+                 (assert-equal #:expect "docker.io/acme/build-project:trunk"
+                               #:got (container-published-tag "build-project"
+                                                              "trunk")
+                               #:name "a registry written with a trailing slash is read as one")))
+
+         (test "A push sends the image to the registry, a pull fetches it back"
+               (parameterize ((job-container-registry "ghcr.io/acme"))
+                 (let ((push (with-fake-runtime
+                                 (lambda ()
+                                   (container-push-command "build-project"
+                                                           "trunk"
+                                                           #:runtime 'podman))))
+                       (pull (with-fake-runtime
+                                 (lambda ()
+                                   (container-pull-command "build-project"
+                                                           "trunk"
+                                                           #:runtime 'docker)))))
+                   (assert-true (string-suffix? "/podman"
+                                                (car (word-list-in push)))
+                                #:name "the deployment's runtime pushes it")
+                   (assert-equal #:expect "push"
+                                 #:got (cadr (word-list-in push))
+                                 #:name "as a push")
+                   (assert-true (has-word? push "ghcr.io/acme/build-project:trunk")
+                                #:name "of the reference the registry names")
+                   (assert-true (string-suffix? "/docker"
+                                                (car (word-list-in pull)))
+                                #:name "docker pulls when docker is asked for")
+                   (assert-equal #:expect "pull"
+                                 #:got (cadr (word-list-in pull))
+                                 #:name "as a pull")
+                   (assert-equal #:expect "ghcr.io/acme/build-project:trunk"
+                                 #:got (car (reverse (word-list-in pull)))
+                                 #:name "of the same reference"))))
+
+         (test "No registry is said plainly, and nothing is pushed"
+               (let ((command (container-push-command "build-project" "trunk"
+                                                      #:runtime 'podman)))
+                 (assert-true (and (string-contains command
+                                                    "BYGGSTEG_CONTAINER_REGISTRY")
+                                   #t)
+                              #:name "the refusal names the setting that names one")
+                 (assert-true (and (string-contains command "exit 1") #t)
+                              #:name "and fails the step"))
+               (assert-true (and (string-contains
+                                  (container-pull-command "build-project" "trunk"
+                                                          #:runtime 'docker)
+                                  "BYGGSTEG_CONTAINER_REGISTRY")
+                                 #t)
+                            #:name "and a pull with nowhere to pull from too")
+               (assert-true (and (string-contains
+                                  (parameterize ((job-container-registry
+                                                  "ghcr.io/acme"))
+                                    (container-push-command "build-project"
+                                                            "trunk"
+                                                            #:runtime 'none))
+                                  "BYGGSTEG_CONTAINER_RUNTIME")
+                                 #t)
+                            #:name "and a machine with no runtime at all"))
+
+         (test "Publishing is a task a job asks for by name"
+               (parameterize ((job-container-registry "docker.io/acme"))
+                 (assert-true (and (string-contains
+                                    (container-task-output "podman-push")
+                                    "podman-ran push docker.io/acme/build-project:trunk")
+                                   #t)
+                              #:name "podman-push pushes the built image")
+                 (assert-true (and (string-contains
+                                    (container-task-output "docker-pull")
+                                    "docker-ran pull docker.io/acme/build-project:trunk")
+                                   #t)
+                              #:name "docker-pull fetches it with docker")
+                 (assert-true (and (string-contains
+                                    (container-task-output "container-push")
+                                    "podman-ran push docker.io/acme/build-project:trunk")
+                                   #t)
+                              #:name "and the bare name takes the deployment's runtime"))
+               (assert-true (and (string-contains
+                                  (container-task-output "container-pull")
+                                  "BYGGSTEG_CONTAINER_REGISTRY")
+                                 #t)
+                            #:name "a job that pulls with no registry is refused in its log"))
 
          (test "A container task runs the command in the job's clone"
                ;; Through the pipeline rather than the builder: a job asks for

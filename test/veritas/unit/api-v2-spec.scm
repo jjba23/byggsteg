@@ -104,7 +104,9 @@ the same reading wherever the run was started."
     "pull-and-deploy" "pull-and-restart" "byggsteg-version"
     "container-build" "podman-build" "docker-build"
     "container-compose" "podman-compose" "docker-compose"
-    "container-deploy" "podman-deploy" "docker-deploy"))
+    "container-deploy" "podman-deploy" "docker-deploy"
+    "container-push" "podman-push" "docker-push"
+    "container-pull" "podman-pull" "docker-pull"))
 
 (define (advertised-tasks)
   "The task names this deployment answers with, in the order it answers them."

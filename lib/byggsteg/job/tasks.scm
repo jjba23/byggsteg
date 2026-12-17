@@ -136,7 +136,18 @@
     ("podman-deploy" .
      "Build the job's clone again and bring its containers up with Podman")
     ("docker-deploy" .
-     "Build the job's clone again and bring its containers up with Docker")))
+     "Build the job's clone again and bring its containers up with Docker")
+    ;; Publishing: the image the clone built, pushed to the registry the
+    ;; deployment named with BYGGSTEG_CONTAINER_REGISTRY, or pulled back from
+    ;; it.  Nothing is pushed when no registry is named.
+    ("container-push" .
+     "Push the job's image to the registry the deployment named, with the deployment's runtime")
+    ("podman-push" . "Push the job's image to the registry with Podman")
+    ("docker-push" . "Push the job's image to the registry with Docker")
+    ("container-pull" .
+     "Pull the job's image from the registry the deployment named, with the deployment's runtime")
+    ("podman-pull" . "Pull the job's image from the registry with Podman")
+    ("docker-pull" . "Pull the job's image from the registry with Docker")))
 
 (define-public anything-task-readings
   '(("trivial" .

@@ -171,9 +171,10 @@ thread of the same program.  See [[*Concurrency and the queue]].
   expects them -- and a job that names none runs on the machine.  Which runtime
   it is, and which account owns the containers, is the deployment's answer;
   testcontainers works by finding the socket you already have.  A job can also
-  build its clone's image, bring its compose stack up and deploy the new
-  version of it -- with Podman or Docker, named by the task or by the
-  deployment.  See [[*Building in containers]].
+  build its clone's image, bring its compose stack up, deploy the new version
+  of it and push or pull that image to Docker Hub or GitHub Packages -- with
+  Podman or Docker, named by the task or by the deployment.  See [[*Building
+  in containers]].
 - *Packaged as a container.*  ~maak container-image~ builds byggsteg as a
   Podman image of a few megabytes -- the release's source, on the pinned Guix
   profile the machine's own store already has, mounted read-only -- and
@@ -311,6 +312,8 @@ These are not run in a clone, because what they do is to the machine: they resta
 | ~container-build~, ~podman-build~, ~docker-build~ | build the clone's image, with the deployment's runtime or the one named |
 | ~container-compose~, ~podman-compose~, ~docker-compose~ | bring the clone's compose stack up          |
 | ~container-deploy~, ~podman-deploy~, ~docker-deploy~ | build the clone's images again and bring its containers up |
+| ~container-push~, ~podman-push~, ~docker-push~ | push the clone's image to the registry the deployment named |
+| ~container-pull~, ~podman-pull~, ~docker-pull~ | pull the clone's image back from that registry |
 
 The clone is pulled by the job's own clone step before any task runs, which is why ~restart~ and ~pull-and-restart~ are one command and why ~pull-and-deploy~ does not pull twice.  ~restart~ enables the service before restarting it, so the first job after a daemon is added to a deployment's configuration starts it.  What the container tasks read from the clone, and what deploying a new version of a stack is, is [[*Building and deploying the containers a clone declares][below]].
 
@@ -1340,6 +1343,7 @@ A job that names no image runs on the machine, exactly as it did before this exi
 | ~BYGGSTEG_CONTAINER_USER~       | The account the runtime is run as, through ~sudo -u~. A deployment whose daemon is ~root~ names an unprivileged account here, and the containers are that account's -- rootless, with no privilege borrowed from the daemon. Empty runs the runtime as byggsteg. |
 | ~BYGGSTEG_CONTAINER_IMAGE~      | The image a job that names none is built in. Empty is no default, so such a job runs on the machine. |
 | ~BYGGSTEG_CONTAINER_NETWORK~    | The ~--network~ a build joins. Empty is the runtime's default. |
+| ~BYGGSTEG_CONTAINER_REGISTRY~   | Where the images a clone builds are published: a registry and the namespace in it, ~docker.io/<account>~ for Docker Hub or ~ghcr.io/<owner>~ for GitHub Packages. Empty keeps them in this machine's store, and a push or a pull is then refused. See [[*Publishing an image]]. |
 
 What a deployment would do is one command away, and the answer is the machine's rather than the manual's:
 
@@ -1349,6 +1353,7 @@ maak container-check
 # user:          byggsteg-runner
 # socket:        /run/user/998/podman/podman.sock (present)
 # default image: none: jobs run on the machine unless they name one
+# registry:      none: images stay in this machine's store
 # 'sudo' '-u' 'byggsteg-runner' ... 'podman' 'run' '--rm' '--userns=keep-id' ...
 #+end_src
 
@@ -1360,13 +1365,15 @@ The same runtime that runs a job's commands can build the clone's own image and 
 
 | Task                                              | What it runs                                                          |
 |---------------------------------------------------+-----------------------------------------------------------------------|
-| ~container-build~, ~podman-build~, ~docker-build~ | ~build -t localhost/<project>:<branch> -f <Containerfile or Dockerfile> .~ |
+| ~container-build~, ~podman-build~, ~docker-build~ | ~build -t localhost/<project>:<branch> [-t <registry>/<project>:<branch>] -f <Containerfile or Dockerfile> .~ |
 | ~container-compose~, ~podman-compose~, ~docker-compose~ | ~compose -f <compose file> up -d~                               |
 | ~container-deploy~, ~podman-deploy~, ~docker-deploy~ | ~compose -f <compose file> up -d --build~                          |
+| ~container-push~, ~podman-push~, ~docker-push~    | ~push <registry>/<project>:<branch>~                                  |
+| ~container-pull~, ~podman-pull~, ~docker-pull~    | ~pull <registry>/<project>:<branch>~                                  |
 
-The bare ~container-~ names take the deployment's runtime (~BYGGSTEG_CONTAINER_RUNTIME~), and the ~podman-~ and ~docker-~ spellings name one instead, the way ~make-test~ names Make.  The build file is the clone's own ~Containerfile~ or ~Dockerfile~, and the compose file is its ~compose.yaml~, ~compose.yml~, ~docker-compose.yaml~ or ~docker-compose.yml~; both commands run in the clone, so the paths they name are the clone's.  When the deployment named ~BYGGSTEG_CONTAINER_USER~, the runtime is run as that account, as it is for a build.
+The bare ~container-~ names take the deployment's runtime (~BYGGSTEG_CONTAINER_RUNTIME~), and the ~podman-~ and ~docker-~ spellings name one instead, the way ~make-test~ names Make.  The build file is the clone's own ~Containerfile~ or ~Dockerfile~, and the compose file is its ~compose.yaml~, ~compose.yml~, ~docker-compose.yaml~ or ~docker-compose.yml~; the commands run in the clone, so the paths they name are the clone's.  When the deployment named ~BYGGSTEG_CONTAINER_USER~, the runtime is run as that account, as it is for a build.
 
-What ~container-build~ leaves is an image in the machine's own store, tagged ~localhost/<project>:<branch>~ -- a branch name with a slash in it is written with dashes, since a tag is one word.  Nothing is pushed to a registry: a job that ships an image does that itself, in a command it writes.
+What ~container-build~ leaves is an image in the machine's own store, tagged ~localhost/<project>:<branch>~ -- the project and the branch lower-cased, with anything that is not a letter, a digit, ~.~, ~_~ or ~-~ written as a dash, since a reference is one word a registry reads.  When the deployment named a registry with ~BYGGSTEG_CONTAINER_REGISTRY~, the same build tags the image with the reference it is published to, and [[*Publishing an image][pushing and pulling]] send and fetch that.
 
 Deploying a new version of a stack is a job that ends with ~container-deploy~:
 
@@ -1381,6 +1388,44 @@ Deploying a new version of a stack is a job that ends with ~container-deploy~:
 The clone is brought to the branch's tip by the job's own clone step, the images the compose file builds are built again from the clone as it stands, and compose recreates the containers whose image changed and leaves the ones that did not running.  A clone that keeps no compose file is refused in the job's log rather than started empty-handed, and so is a clone with no build file when a build is asked for, and a machine with no runtime at all.
 
 Like the deploy and restart tasks these act on the machine rather than inside the job's ~image~, so a pipeline can test in one image and deploy its stack on the host in the same run.
+
+*** Publishing an image
+
+A job that builds an image can send it to a registry, and a machine that runs an image can fetch it from one.  The destination is the deployment's, not the job's: ~BYGGSTEG_CONTAINER_REGISTRY~ names a registry and the namespace in it, and the reference is that, the project and the branch -- ~<registry>/<project>:<branch>~.
+
+| Registry         | ~BYGGSTEG_CONTAINER_REGISTRY~ | Where an image of ~wikimusic-api~ on ~trunk~ goes  |
+|------------------+------------------------------+----------------------------------------------------|
+| Docker Hub       | ~docker.io/<account>~        | ~docker.io/<account>/wikimusic-api:trunk~          |
+| GitHub Packages  | ~ghcr.io/<owner>~            | ~ghcr.io/<owner>/wikimusic-api:trunk~              |
+
+With that set, a job builds and publishes in two steps:
+
+#+begin_src scheme
+(lambda ()
+  `((project . "wikimusic-api")
+    (branch-name . "trunk")
+    (task . ("maak-test" "container-build" "container-push"))
+    (clone-url . "https://codeberg.org/jjba23/wikimusic-api")))
+#+end_src
+
+The ~container-build~ of the same job already tagged the image with the registry's reference, so ~container-push~ sends the image that job built rather than a second one.  On a machine that runs the image rather than building it -- a server, a staging box -- ~container-pull~ fetches the same reference, which is what a ~compose.yaml~ naming the registry's image brings up.  A deployment that named no registry, or a machine with no runtime, is refused in the job's log in byggsteg's words.
+
+The credential is the runtime's own, and never the job's: the account the builds run as (~BYGGSTEG_CONTAINER_USER~, or the one byggsteg runs as) logs in once, and a push or a pull reads the auth file that login wrote.  That is the one place a token is kept, on the machine, outside the tree and outside the job -- a job's ~env~ is written into the job row and its log, so a token there would be a token in the console.
+
+#+begin_src sh
+# Docker Hub: an access token (Account settings -> Security -> New access token)
+# with Read & Write, or the password of the account.
+sudo -u byggsteg-runner podman login docker.io -u <account> --password-stdin < token
+sudo -u byggsteg-runner docker login docker.io -u <account> --password-stdin < token
+
+# GitHub Packages: a personal access token with `write:packages' (classic), or
+# a fine-grained token with `packages: write' -- and the GitHub user as the
+# username, not an email address.
+sudo -u byggsteg-runner podman login ghcr.io -u <github-user> --password-stdin < token
+sudo -u byggsteg-runner docker login ghcr.io -u <github-user> --password-stdin < token
+#+end_src
+
+Podman keeps the login in ~$XDG_RUNTIME_DIR/containers/auth.json~, Docker in ~$HOME/.docker/config.json~; a deployment that runs its builds through ~sudo -u~ wants the login made as that account, and the ~HOME~ and ~XDG_RUNTIME_DIR~ a rootless runtime reads (see [[*Building in containers]] for both).  A ~podman login~ from ~root~ is not a login the ~byggsteg-runner~ builds can use.
 
 *** testcontainers, and the Docker API socket
 
@@ -1475,7 +1520,7 @@ The knobs byggsteg's worker and pages are tuned with are parameters in ~lib/bygg
 
 The two things a deployment has to be able to move -- where the clones are made and where the tarballs are written -- are read from the environment as well, as are the public address of the deployment (~BYGGSTEG_PUBLIC_URL~), the file the server loads as ~(byggsteg env)~ (~BYGGSTEG_ENV~) and the database the server and the command-line tasks act on (~BYGGSTEG_DB~).  Those two are what point a container at what it mounted; see [[*Running it in a container]].
 
-How a job that names an image is built is read the same way: ~BYGGSTEG_CONTAINER_RUNTIME~, ~BYGGSTEG_CONTAINER_USER~, ~BYGGSTEG_CONTAINER_IMAGE~ and ~BYGGSTEG_CONTAINER_NETWORK~ are the parameters ~job-container-runtime~, ~job-container-user~, ~job-container-image~ and ~job-container-network~, and their defaults are "auto", "the user byggsteg runs as", "no default image" and "the runtime's own network". See [[*Building in containers]].
+How a job that names an image is built is read the same way: ~BYGGSTEG_CONTAINER_RUNTIME~, ~BYGGSTEG_CONTAINER_USER~, ~BYGGSTEG_CONTAINER_IMAGE~, ~BYGGSTEG_CONTAINER_NETWORK~ and ~BYGGSTEG_CONTAINER_REGISTRY~ are the parameters ~job-container-runtime~, ~job-container-user~, ~job-container-image~, ~job-container-network~ and ~job-container-registry~, and their defaults are "auto", "the user byggsteg runs as", "no default image", "the runtime's own network" and "no registry". See [[*Building in containers]].
 
 The locale a job's commands are run in is read that way too. A daemon started from a service, a container or a system unit is usually started without one, and a command started without one reads and writes in ~C~: a compiler writes ~?~ where a source file held an accent, a test suite reports a diff of question marks, and the log a reader opens says the build printed ~?~ rather than what it printed. So byggsteg names ~C.UTF-8~ -- no language, and the encoding its own logs, pages and terminal are in -- for a job whose deployment, and whose own ~env~ field, named no locale. A deployment that wants its jobs read in another language, or one that has to hand a job the environment exactly as it stands, names ~LANG~, ~LC_ALL~ or ~LC_CTYPE~ in the environment byggsteg is started in, or in the job's own ~env~ field (see [[*Fields of a job]]); a variable both of them set is the job's. An empty naming is not a naming: ~LANG=~ is how a shell or a unit file that wanted a locale and had none says so, and it leaves byggsteg's own name in place.
 

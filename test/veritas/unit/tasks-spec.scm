@@ -194,7 +194,11 @@
                                           "container-compose" "podman-compose"
                                           "docker-compose"
                                           "container-deploy" "podman-deploy"
-                                          "docker-deploy"))
+                                          "docker-deploy"
+                                          "container-push" "podman-push"
+                                          "docker-push"
+                                          "container-pull" "podman-pull"
+                                          "docker-pull"))
                                  #t)
                             #:name "each container task is part of the machine family"))
 

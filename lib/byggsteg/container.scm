@@ -77,8 +77,13 @@
             container-build-file
             container-compose-file
             container-image-tag
+            container-image-tags
+            container-published-tag
             container-build-command
             container-compose-command
+            container-push-command
+            container-pull-command
+            container-registry
             find-executable
             shell-quote))
 
@@ -475,17 +480,65 @@ COMMAND on the machine, unchanged."
   "Return the compose file DIRECTORY keeps, or #f."
   (file-in-directory directory container-compose-files))
 
+(define (container-reference-word text)
+  "Return TEXT as one word of an image reference.
+
+A repository name is lower case and holds neither a space nor a slash, and a
+tag holds no slash either, so a project called `Build Project' and a branch
+called `release/1.0' are `build-project' and `release-1.0' here: what a
+reference is made of is a registry's rule, not a project's name."
+  (list->string
+   (map (lambda (character)
+          (if (or (char-numeric? character)
+                  (and (char>=? character #\a) (char<=? character #\z))
+                  (memv character '(#\. #\_ #\-)))
+              character
+              #\-))
+        (string->list (string-downcase text)))))
+
 (define (container-image-tag project branch-name)
   "Return the tag an image built from PROJECT's BRANCH-NAME clone is given.
 
 `localhost/' names the machine's own image store, which is where an image
-that is not pushed lives.  A branch name with a slash in it -- `feature/x' --
-is not one word of a tag, so the slashes become dashes."
+that is not pushed lives."
   (format #f "localhost/~a:~a"
-          project
-          (string-map (lambda (character)
-                        (if (char=? character #\/) #\- character))
-                      branch-name)))
+          (container-reference-word project)
+          (container-reference-word branch-name)))
+
+(define (container-registry)
+  "Return the registry images are published to, or #f when none is named.
+
+`BYGGSTEG_CONTAINER_REGISTRY' is a registry and the namespace in it --
+`docker.io/<account>' for Docker Hub, `ghcr.io/<owner>' for GitHub Packages --
+and a trailing slash is read as the same thing without one."
+  (let ((named (job-container-registry)))
+    (and (string? named)
+         (let ((registry (string-trim-both named #\/)))
+           (and (positive? (string-length registry)) registry)))))
+
+(define (container-published-tag project branch-name)
+  "Return the reference an image of PROJECT's BRANCH is published as, or #f.
+
+It is the registry the deployment named, the project and the branch:
+`ghcr.io/<owner>/<project>:<branch>'.  #f when no registry is named, which is
+a deployment whose images stay in its own store."
+  (let ((registry (container-registry)))
+    (and registry
+         (format #f "~a/~a:~a"
+                 registry
+                 (container-reference-word project)
+                 (container-reference-word branch-name)))))
+
+(define (container-image-tags project branch-name)
+  "Return the references an image of PROJECT's BRANCH is named by.
+
+Always the local `localhost/<project>:<branch>' -- where a build that is not
+pushed lives -- and, when the deployment named a registry, the reference it is
+published to.  A build tags the image with every one of them, so pushing is
+the same image and not a second build of it."
+  (let ((published (container-published-tag project branch-name))
+        (local (container-image-tag project branch-name)))
+    (if published (list local published) (list local))))
 
 (define (container-refusal message)
   "Return the shell command that says MESSAGE and fails the step.
@@ -500,13 +553,17 @@ rather than letting the shell answer with `command not found'."
   (container-refusal
    "no container runtime found; set BYGGSTEG_CONTAINER_RUNTIME to podman or docker"))
 
-(define* (container-build-command tag clone-dir
+(define* (container-build-command tags clone-dir
                                   #:key runtime)
-  "Return the shell command that builds CLONE-DIR's image as TAG.
+  "Return the shell command that builds CLONE-DIR's image, named by TAGS.
+
+TAGS is the list `container-image-tags' answers with -- the local tag, and
+the registry's reference when the deployment named one, so the image this
+makes is the one a push sends and a pull fetches back.
 
 The build file is the clone's own and the context is the clone, so a build
-sees exactly what the job cloned.  Nothing is pushed or deployed: this makes
-an image and names it.  RUNTIME is the one to build with, or #f for the
+sees exactly what the job cloned.  Nothing is pushed or deployed here: this
+makes an image and names it.  RUNTIME is the one to build with, or #f for the
 deployment's."
   (let ((file (container-build-file clone-dir))
         (runtime (or runtime (container-runtime))))
@@ -520,7 +577,54 @@ deployment's."
       (else
        (container-run-as runtime
                          (container-program runtime)
-                         (list "build" "-t" tag "-f" file "."))))))
+                         (append (list "build")
+                                 (append-map (lambda (tag)
+                                               (list "-t" tag))
+                                             tags)
+                                 (list "-f" file ".")))))))
+
+(define (no-registry-refusal)
+  (container-refusal
+   "no container registry named; set BYGGSTEG_CONTAINER_REGISTRY to docker.io/<account> or ghcr.io/<owner>"))
+
+(define* (container-push-command project branch-name
+                                 #:key runtime)
+  "Return the shell command that pushes PROJECT's BRANCH image to the registry.
+
+The reference is the one `container-published-tag' names, which the build
+already tagged the image with.  What authenticates the push is the runtime's
+own session: the account the builds run as is logged in once (see \"Building
+in containers\" in the manual), and no credential passes through a job."
+  (let ((runtime (or runtime (container-runtime)))
+        (reference (container-published-tag project branch-name)))
+    (cond
+      ((eq? runtime 'none)
+       (no-runtime-refusal))
+      ((not reference)
+       (no-registry-refusal))
+      (else
+       (container-run-as runtime
+                         (container-program runtime)
+                         (list "push" reference))))))
+
+(define* (container-pull-command project branch-name
+                                 #:key runtime)
+  "Return the shell command that pulls PROJECT's BRANCH image from the registry.
+
+The same reference a push sends, fetched back: on a machine that builds
+nothing -- one that is only running the image -- this is how the image of a
+release gets there."
+  (let ((runtime (or runtime (container-runtime)))
+        (reference (container-published-tag project branch-name)))
+    (cond
+      ((eq? runtime 'none)
+       (no-runtime-refusal))
+      ((not reference)
+       (no-registry-refusal))
+      (else
+       (container-run-as runtime
+                         (container-program runtime)
+                         (list "pull" reference))))))
 
 (define* (container-compose-command clone-dir
                                     #:key
@@ -559,11 +663,13 @@ bring it up with, or #f for the deployment's."
         (string-append "no container runtime found; jobs run on this machine"
                        " (set BYGGSTEG_CONTAINER_RUNTIME to name one)")
         (format #f
-                "runtime:       ~a (~a)~%user:          ~a~%socket:        ~a (~a)~%default image: ~a"
+                "runtime:       ~a (~a)~%user:          ~a~%socket:        ~a (~a)~%default image: ~a~%registry:      ~a"
                 runtime
                 (or (container-program-path) "not found in PATH")
                 (or user "the user byggsteg runs as")
                 socket
                 (if (file-exists? socket) "present" "absent")
                 (or (container-image)
-                    "none: jobs run on the machine unless they name one")))))
+                    "none: jobs run on the machine unless they name one")
+                (or (container-registry)
+                    "none: images stay in this machine's store")))))

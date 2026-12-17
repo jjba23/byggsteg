@@ -36,6 +36,7 @@
                                job-container-user
                                job-container-image
                                job-container-network
+                               job-container-registry
                                testcontainers-ryuk-disabled?
                                testcontainers-host-override
                                job-retention-days
@@ -120,6 +121,17 @@ means the deployment did not say, not that it wants to be called nothing."
 ;; Empty is the runtime's own default.
 (define job-container-network
   (make-parameter (deployment-setting "BYGGSTEG_CONTAINER_NETWORK" "")))
+
+;; Where the images a job builds are published: a registry and the namespace
+;; in it -- `docker.io/<account>' for Docker Hub, `ghcr.io/<owner>' for GitHub
+;; Packages.  Empty means this machine keeps its images to itself: a build is
+;; tagged `localhost/<project>:<branch>' and nothing is pushed or pulled.
+;;
+;; The credentials are not here and not in a job: the runtime is logged in
+;; once as the account its builds run as (see "Building in containers" in the
+;; manual), and the runtime's own auth file is what a push or a pull reads.
+(define job-container-registry
+  (make-parameter (deployment-setting "BYGGSTEG_CONTAINER_REGISTRY" "")))
 
 ;; Whether testcontainers' reaper (Ryuk) is disabled.  It is by default:
 ;; Ryuk is a container that mounts the Docker socket and kills other
