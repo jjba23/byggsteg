@@ -36,6 +36,7 @@
              (gnu packages containers)
              (gnu packages gnupg)
              (gnu packages guile)
+             (gnu packages sqlite)
              ((gnu packages guile-xyz)
               #:select (guile-dbi
                         guile-dbd-sqlite3
@@ -86,4 +87,9 @@
        gnu-make
        glibc-utf8-locales
        podman
-       maak))
+       maak
+       ;; The database tasks the image is asked to run against the mounted
+       ;; state: `maak migrate', `maak init-db' and `maak create-user' use
+       ;; mutastructura and sqlite3, which a deployment may not have.
+       mutastructura
+       sqlite))

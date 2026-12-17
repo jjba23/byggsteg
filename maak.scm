@@ -6,7 +6,8 @@
 
 (define-module (maak)
   #:export (agents build-manual byggsteg-version-library checkout-version 
-            container-check container-image create-user default deploy deployment-db dev 
+            container-check container-image container-profile container-push
+            create-user default deploy deployment-db dev
             diagrams dir-install dir-uninstall docs fetch-skill fmt 
             font-file-slug fonts hot-reload hr i18n-compile i18n-compile* 
             i18n-extract* i18n-init* i18n-init-en i18n-init-es i18n-init-nl 
@@ -72,6 +73,27 @@
   (let ((named (getenv "BYGGSTEG_DB")))
     (if (and named
              (positive? (string-length named))) named byggsteg-db)))
+
+;; The file `maak container-image' writes at the root of the image: a task
+;; reads it to tell that it is running inside the image, whose environment is
+;; already the pinned one and which carries no Guix to ask for a shell.
+(define container-marker
+  "/.byggsteg-container")
+
+(define* (environment-shell cmd-parts #:key (env '()) (verbose? #f))
+  "Run CMD-PARTS in the pinned manifest shell, or directly in byggsteg's image.
+
+On a machine with Guix the command runs inside the pinned environment of
+`manifest.scm', the way every task of this project does.  The image carries
+that environment and no Guix: inside it the same command runs as it stands,
+which is what lets `maak migrate' and `maak create-user' be the same task on
+the host and in the container."
+  (if (file-exists? container-marker)
+      ;; The command parts are shell words -- the tasks quote a path or a
+      ;; `-c' expression for the pinned shell line -- so the image runs them
+      ;; through a shell the same way, only without the Guix prefix.
+      (run cmd-parts #:env env #:verbose? verbose? #:expand? #t)
+      (time-machine-manifest-shell cmd-parts #:env env #:verbose? verbose?)))
 
 ;; The main copyright holders of the project.
 (define copyright-holders
@@ -457,7 +479,7 @@ a build would be started with, then the command it would run.  Nothing is
 started: this is the reading to take when a job that names an image behaves
 differently from the machine it is on, and the answer is the machine's, not the
 manual's."
-  (time-machine-manifest-shell
+  (environment-shell
    (list "guile" "-L" "./lib" "-L" "."
          "-c"
          (shell-quote
@@ -593,13 +615,13 @@ drawn from the modules' commentaries by `maak docs'."
 (define (server)
   "Target to start the byggsteg server with the default configuration."
   (kill-server)
-  (time-machine-manifest-shell (list "art" "work")))
+  (environment-shell (list "art" "work")))
 
 (define (production-server)
   "Target to start the byggsteg server with the production configuration."
   (kill-server)
-  (time-machine-manifest-shell (list "art" "work"
-                                     "-c" "conf/production.conf")))
+  (environment-shell (list "art" "work"
+                           "-c" "conf/production.conf")))
 
 (define (migrate)
   "Apply the SQL migrations to the database in this directory with mutastructura.
@@ -621,12 +643,12 @@ holds it back, which is the one case where the order on disk is not the order a
 deployment needs: see
 `2026-12-07_18:00:00_forget_the_stale_mutastructura_init_ledger_row.sql', the
 migration that removes it."
-  (time-machine-manifest-shell (list "mutastructura"
-                                     "--database" "sqlite3"
-                                     "--connection" (shell-quote (deployment-db))
-                                     "--migrations" (shell-quote migrations-dir)
-                                     "--out-of-order")
-                               #:verbose? #t))
+  (environment-shell (list "mutastructura"
+                           "--database" "sqlite3"
+                           "--connection" (shell-quote (deployment-db))
+                           "--migrations" (shell-quote migrations-dir)
+                           "--out-of-order")
+                     #:verbose? #t))
 
 (define (migrate-check)
   "Report whether the SQL migrations and the database agree, and fail if not.
@@ -639,12 +661,12 @@ pipeline runs, because a deployment that has drifted should stop a release rathe
 than be fixed by one.
 
 It reads the same database and the same directory `maak migrate' does."
-  (time-machine-manifest-shell (list "mutastructura"
-                                     "validate"
-                                     "--database" "sqlite3"
-                                     "--connection" (shell-quote (deployment-db))
-                                     "--migrations" (shell-quote migrations-dir))
-                               #:verbose? #t))
+  (environment-shell (list "mutastructura"
+                           "validate"
+                           "--database" "sqlite3"
+                           "--connection" (shell-quote (deployment-db))
+                           "--migrations" (shell-quote migrations-dir))
+                     #:verbose? #t))
 
 (define (init-db)
   "Initialize a new database: the file, WAL mode, and the schema.
@@ -660,8 +682,8 @@ which is why a deployment that has data runs `maak migrate' instead."
                               (deployment-db)))
   ;; The database file and the SQL, one argv word each: the PRAGMA keeps the
   ;; single quotes of a shell word, because `sqlite3' is what strips them.
-  (time-machine-manifest-shell (list "sqlite3" (deployment-db)
-                                     "'PRAGMA journal_mode=WAL;'"))
+  (environment-shell (list "sqlite3" (deployment-db)
+                           "'PRAGMA journal_mode=WAL;'"))
   (migrate))
 
 (define (create-user username email password . permissions)
@@ -712,8 +734,8 @@ Once one super user exists, the rest are made at /users/new with it."
                                 (string-join (map (lambda (permission)
                                                     (format #f "~s" permission))
                                                   wanted) " "))))))))
-    (time-machine-manifest-shell (list "guile" "-L" "./lib" "-L" "."
-                                       "-c" (shell-quote expression)))))
+    (environment-shell (list "guile" "-L" "./lib" "-L" "."
+                             "-c" (shell-quote expression)))))
 
 ;; ====== Maak i18n tasks ======
 
@@ -724,7 +746,7 @@ The queue worker does this on its own once an hour, so this task is for a
 directory that has already collected orphans: tarballs left by a job removed
 before deleting one took them with it, or by a deployment that was stopped
 between writing a tarball and recording it."
-  (time-machine-manifest-shell
+  (environment-shell
    (list "guile" "-L" "./lib" "-L" "."
          "-c" "'(begin (use-modules (byggsteg sqlite artifact) (byggsteg artifacts)) (let ((removed (sweep-orphaned-artifacts! (make-sqlite-artifact-repository)))) (format #t \"~a orphaned artifact(s) removed~%\" (length removed)) (for-each (lambda (path) (format #t \"  ~a~%\" path)) removed)))'")))
 
@@ -734,7 +756,7 @@ between writing a tarball and recording it."
 The queue worker does this on its own once a day, so this task is for a
 deployment that has just been given a shorter retention, or one whose worker has
 not been running."
-  (time-machine-manifest-shell
+  (environment-shell
    (list "guile" "-L" "./lib" "-L" "."
          "-c" "'(begin (use-modules (byggsteg job retention) (byggsteg preferences)) (format #t \"keeping runs for ~a day(s)~%\" (job-retention-days)) (let ((pruned (prune-old-runs!))) (format #t \"~a run(s) pruned~%\" (length pruned)) (for-each (lambda (run) (format #t \"  ~a  ~a~%\" (assq-ref run 'id) (assq-ref run 'title))) pruned)))'")))
 
@@ -745,7 +767,7 @@ The queue worker does this on its own once a day, so this task is for a clone
 directory that has already collected a checkout per release, or for a deployment
 whose worker has not been running.  The clones of `trunk', `main' and `master'
 are never removed: a deployment may be serving from one of them."
-  (time-machine-manifest-shell
+  (environment-shell
    (list "guile" "-L" "./lib" "-L" "."
          "-c" "'(begin (use-modules (byggsteg clones) (byggsteg preferences)) (format #t \"keeping ~a tag clone(s) per project~%\" (clone-tags-kept)) (let ((removed (prune-tag-clones!))) (format #t \"~a tag clone(s) removed~%\" (length removed)) (for-each (lambda (path) (format #t \"  ~a~%\" path)) removed)))'")))
 
@@ -960,26 +982,20 @@ diff -r /tmp/byggsteg-js-check pub/js'")
 
 ;; ====== The container image ======
 ;;
-;; byggsteg's own Podman image: the checkout of the release and `/app/serve`
-;; starting the server in the pinned Guix environment.  Everything a deployment
-;; owns is mounted at `/etc/byggsteg` -- `env.scm', `byggsteg.db', the `prv/'
-;; directory Artanis keeps its own SQLite file in, the clones the jobs run in
-;; and the artifacts they collect -- and named by BYGGSTEG_ENV and BYGGSTEG_DB;
-;; see `compose.yaml'.
+;; byggsteg's own Podman image is self-contained: it carries the checkout of
+;; the release, the Guix profile of `manifest.container.scm' and the load paths
+;; that profile names, and `/app/serve' starts the server in it.  What a
+;; deployment owns is mounted at `/etc/byggsteg` -- `env.scm', `byggsteg.db',
+;; the `prv/' directory Artanis keeps its own SQLite file in, the clones the
+;; jobs run in and the artifacts they collect -- and named by BYGGSTEG_ENV and
+;; BYGGSTEG_DB; see `compose.yaml'.
 ;;
-;; The environment is not in the image.  The closure of this project is a
-;; gigabyte and a half, the image that carried it took two and a half minutes
-;; per build and a copy of every store path, and the machine that runs the
-;; container is the machine whose Guix store built the environment anyway.  So
-;; the image takes the pinned profile from there -- `/gnu/store` mounted
-;; read-only, as `compose.yaml` does -- and what it carries is the checkout: a
-;; couple of megabytes, built in seconds.  `maak container-image' resolves the
-;; profile of `manifest.container.scm', which realises it and registers it as a
-;; garbage collector root so a store collection keeps it, and builds the image.
-;;
-;; A machine that does not have that store needs the profile realised there:
-;; `guix time-machine -C channels.scm -- shell -m manifest.container.scm' on
-;; it, or `guix archive --export` from the machine that built the image.
+;; The image needs no Guix: the closure of the pinned profile is copied into
+;; it, so a machine that runs the container needs neither a Guix store nor the
+;; Guix tool.  `maak container-image' asks `guix time-machine' for the profile
+;; of `manifest.container.scm' at build time -- what pins the release the image
+;; is built from -- registers it as a garbage collector root so a store
+;; collection keeps it, and tars its closure into the image.
 
 (define container-image-name
   "localhost/byggsteg")
@@ -1052,12 +1068,11 @@ symlink and then raises before the command it was asked to run."
   (let ((entry (assoc name environment)))
     (and entry (cdr entry))))
 
-(define (container-profile environment)
+(define (container-shell-profile environment)
   "The Guix profile the pinned shell built, read from the PATH it set.
 
 The first entry of that PATH is `<profile>/bin'.  The profile is where the
-programs live -- in the store, which the container is handed read-only -- and
-what the load paths the image is handed have to be under."
+programs live -- and what the image's `/opt/byggsteg' points at."
   (let ((path (container-environment-value environment "PATH")))
     (and path
          (let ((first (car (string-split path #\:))))
@@ -1065,61 +1080,43 @@ what the load paths the image is handed have to be under."
                 (> (string-length first) 4)
                 (substring first 0 (- (string-length first) 4)))))))
 
-(define (container-in-profile profile value)
-  "VALUE, a colon-separated list of paths, less the entries outside PROFILE.
+(define (container-profile)
+  "Resolve the image's pinned profile and print its store path.
 
-The shell's own load paths name the host as well -- the Guix a user built for
-themselves, the profile of their login -- and a container that read them would
-read a path that is not there.  What a container reads is the profile it was
-built on."
-  (and value
-       (let ((kept (filter (lambda (path)
-                             (string-prefix?
-                              (string-append profile "/") path))
-                           (string-split value #\:))))
-         (and (pair? kept) (string-join kept ":")))))
+The profile is the server's environment of `manifest.container.scm', built by
+the pinned Guix shell of `channels.scm' and registered as a garbage collector
+root at `tmp/byggsteg-profile' so a store collection keeps what the image is
+built from.  `maak container-image' copies its closure into the image; this
+task is the reading alone."
+  (let* ((environment (container-shell-environment))
+         (profile (container-shell-profile environment)))
+    (unless profile
+      (task-error "container-profile: the pinned shell named no Guix profile"
+                  #:hint "Check `guix time-machine -C channels.scm -- shell -m manifest.container.scm -- env'."))
+    (container-register-root profile)
+    (format #t "~a~%" profile)
+    profile))
 
-(define (container-env-file-text profile environment)
-  "The `KEY=value' lines the image's `/app/serve' sources.
-
-Only what names something inside the profile is kept: the Guile load paths, the
-extensions path, the DBD path and the profile's own locales.  The locale is
-`C.UTF-8' here, what the server reads its own text in; the `en_US.UTF-8' ENTRY
-asks for by name is found in GUIX_LOCPATH."
-  (string-append
-   (string-join
-    (append
-     (list (~ "PATH=~a/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-              profile))
-     (filter-map (lambda (name)
-                   (let ((value (container-in-profile
-                                 profile
-                                 (container-environment-value environment
-                                                              name))))
-                     (and value (~ "~a=~a" name value))))
-                 '("GUILE_LOAD_PATH" "GUILE_LOAD_COMPILED_PATH"
-                   "GUILE_EXTENSIONS_PATH" "GUILE_DBD_PATH"))
-     (if (file-exists? (~ "~a/lib/locale" profile))
-         (list (~ "GUIX_LOCPATH=~a/lib/locale" profile))
-         '())
-     (list "LANG=C.UTF-8" "LC_CTYPE=C.UTF-8"))
-    "\n")
-   "\n"))
+(define (container-closure-paths profile)
+  "The store paths of PROFILE's closure, named under `/gnu/store'."
+  (filter-map (lambda (line)
+                (let ((line (string-trim-both line)))
+                  (and (string-prefix? "/gnu/store/" line)
+                       (string-drop line 1))))
+              (string-split
+               (capture (~ "guix gc -R ~a" (shell-quote profile)))
+               #\newline)))
 
 (define container-serve-script
   "#!/bin/sh
-# Run byggsteg's server in the pinned Guix environment this image names.
+# Run byggsteg's server in the image's own environment.
 #
-# `maak container-image' wrote `.guix-env' beside this script: the load paths of
-# the profile the image was built on, whose store is mounted read-only.  And
-# everything a deployment owns is under /etc/byggsteg, which is the other mount:
-# `env.scm', `byggsteg.db', the `prv/' Artanis opens its own SQLite file from,
-# the clones the jobs run in and the artifacts they collect.
+# The image carries the profile the server runs on and sets the load paths and
+# PATH itself; everything a deployment owns is under /etc/byggsteg, the state
+# directory: `env.scm', `byggsteg.db', the `prv/' Artanis opens its own SQLite
+# file from, the clones the jobs run in and the artifacts they collect.
 set -eu
 mkdir -p /etc/byggsteg/prv /etc/byggsteg/job-clone /etc/byggsteg/artifacts
-set -a
-. /app/.guix-env
-set +a
 cd /app
 exec art work -c conf/production.conf \"$@\"
 ")
@@ -1144,7 +1141,7 @@ is -- needs one by that name, and so does anything that looks in `/usr/bin`."
             (scandir (~ "~a/bin" profile)
                      (lambda (name) (not (member name '("." "..")))))))
 
-(define (container-stage-rootfs! profile environment)
+(define (container-stage-rootfs! profile)
   "Write the image's root file system under `container-staging-dir'."
   (delete-file-recursively container-staging-dir)
   (let ((staging container-staging-dir))
@@ -1162,10 +1159,15 @@ is -- needs one by that name, and so does anything that looks in `/usr/bin`."
     ;; archive carried, and it goes.
     (delete-file-recursively (~ "~a/app/prv" staging))
     (symlink "/etc/byggsteg/prv" (~ "~a/app/prv" staging))
-    (container-write-file (~ "~a/app/.guix-env" staging)
-                          (container-env-file-text profile environment) #o644)
+    ;; The profile at a fixed path the image's environment can name without
+    ;; knowing the store hash: `/opt/byggsteg' is a symlink to the store path
+    ;; the closure carries.
+    (mkdir-p (~ "~a/opt" staging))
+    (symlink profile (~ "~a/opt/byggsteg" staging))
     (container-write-file (~ "~a/app/serve" staging)
                           container-serve-script #o755)
+    (container-write-file (~ "~a~a" staging container-marker)
+                          "The environment is this image's own.\n" #o644)
     (container-symlink-binaries profile (~ "~a/bin" staging))
     ;; The root of the image is a scratch file system: the account the server
     ;; runs as is root inside it, which a rootless runtime maps to whoever
@@ -1178,46 +1180,42 @@ is -- needs one by that name, and so does anything that looks in `/usr/bin`."
     (mkdir-p (~ "~a/tmp" staging))
     (chmod (~ "~a/tmp" staging) #o1777)))
 
-(define (container-export!)
-  "Tar the staging root into `container-image-tar', the build context."
-  (let ((tarball (string-append (getcwd) "/" container-image-tar)))
+(define (container-export! profile)
+  "Tar the staging root and PROFILE's store closure into `container-image-tar'."
+  (let ((tarball (string-append (getcwd) "/" container-image-tar))
+        (staging (string-append (getcwd) "/" container-staging-dir)))
     (delete-file-recursively tarball)
     ;; Everything in the image is root's, as it is in a scratch file system:
     ;; the archive is read by a rootless build, which cannot own a file as any
     ;; account other than the one it maps to root.
-    (run (list "tar" "--owner=0" "--group=0" "--numeric-owner"
-               "-C" container-staging-dir "-cf" tarball
-               "app" "bin" "etc" "tmp"))))
+    (run (append (list "tar" "--owner=0" "--group=0" "--numeric-owner"
+                       "-cf" tarball "-C" "/")
+                 (container-closure-paths profile)
+                 (list "-C" staging
+                       "app" "bin" "etc" "opt" "tmp"
+                       ".byggsteg-container")))))
 
 (define (container-image)
-  "Build byggsteg's own Podman image on the pinned Guix profile.
+  "Build byggsteg's own self-contained Podman image.
 
-What the image is: the checkout at the commit that is checked out, a `/bin` of
-symlinks into the profile of `manifest.container.scm', `/app/.guix-env' naming
-that profile's load paths and `/app/serve' starting the server in them.  What it
-is not: the profile -- a gigabyte and a half of store paths the machine that
-runs the container already has, which `compose.yaml` mounts read-only at
-`/gnu/store`.  So a build is a few megabytes and a few seconds, and a release is
-a new image of the same size.
+What the image is: the checkout at the commit that is checked out, the closure
+of the pinned profile of `manifest.container.scm' in `/gnu/store', a `/bin` of
+symlinks into the profile, `/opt/byggsteg` pointing at it, `/app/serve`
+starting the server and the profile's load paths set on the image itself.
+Nothing is mounted from the host but the state directory -- `env.scm`,
+`byggsteg.db' and the directories under `/etc/byggsteg` -- which `compose.yaml`
+does; the image needs no Guix.
 
-It is tagged `localhost/byggsteg:<version>' and `localhost/byggsteg:latest'.
-Nothing a deployment owns is in it: `env.scm', `byggsteg.db' and the `prv/'
-directory are mounted at `/etc/byggsteg` by `compose.yaml', and the image names
-the first two with BYGGSTEG_ENV and BYGGSTEG_DB."
-  (let* ((environment (container-shell-environment))
-         (profile (container-profile environment))
-         (_ (unless profile
-              (task-error "container-image: the pinned shell named no Guix profile"
-                          #:hint "Check `guix time-machine -C channels.scm -- shell -m manifest.container.scm -- env'.")))
+It is tagged `localhost/byggsteg:<version>' and `localhost/byggsteg:latest'."
+  (let* ((profile (container-profile))
          (version (checkout-version ".")))
     ;; The image is of the commit, not of the tree: a reader who has just
     ;; edited something is told before the container runs the old code.
     (when (git:git-dirty?)
       (log-info "The worktree has changes; the image carries the commit, not them."))
     (log-info "Building ~a:~a on ~a." container-image-name version profile)
-    (container-register-root profile)
-    (container-stage-rootfs! profile environment)
-    (container-export!)
+    (container-stage-rootfs! profile)
+    (container-export! profile)
     (run (list "podman" "build" "-f" "Containerfile"
                "-t" (~ "~a:~a" container-image-name version)
                "-t" (~ "~a:latest" container-image-name)
@@ -1234,6 +1232,31 @@ the first two with BYGGSTEG_ENV and BYGGSTEG_DB."
                (capture (~ "podman image inspect --format '{{.Size}}' ~a:latest"
                            container-image-name)))
               container-image-name)))
+
+(define (container-push . registry-argument)
+  "Push the image to a registry as `<registry>/byggsteg:<version>' and `:latest'.
+
+REGISTRY is a registry and the namespace in it -- `docker.io/jjba23',
+`ghcr.io/<owner>' -- either as the argument or in BYGGSTEG_CONTAINER_REGISTRY.
+Both tags are pushed, so a deployment can pin a release or follow `latest'."
+  (let ((named (if (pair? registry-argument)
+                   (car registry-argument)
+                   (getenv "BYGGSTEG_CONTAINER_REGISTRY"))))
+    (when (or (not named)
+              (string-null? (string-trim-both named)))
+      (task-error "container-push: no registry named"
+                  #:hint "Pass a registry and namespace, or set BYGGSTEG_CONTAINER_REGISTRY."))
+    (let* ((registry (string-trim-both named))
+           (version (checkout-version "."))
+           (release (~ "~a/byggsteg:~a" registry version))
+           (latest (~ "~a/byggsteg:latest" registry)))
+      (run (list "podman" "tag" (~ "~a:~a" container-image-name version) release)
+           #:verbose? #t)
+      (run (list "podman" "tag" (~ "~a:latest" container-image-name) latest)
+           #:verbose? #t)
+      (run (list "podman" "push" release) #:verbose? #t)
+      (run (list "podman" "push" latest) #:verbose? #t)
+      (log-info "Pushed ~a and ~a." release latest))))
 
 
 (define (import-production-database)

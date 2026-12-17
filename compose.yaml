@@ -1,9 +1,9 @@
 # How byggsteg runs as a container, on the machine that hosts it.
 #
-# `maak container-image' builds the image -- the release, a couple of megabytes
-# -- and the environment the server runs in is the pinned Guix profile on the
-# store of this machine, mounted read-only.  Everything a deployment owns is
-# kept outside the image too, in one directory:
+# `maak container-image' builds a self-contained image: the release and the
+# pinned Guix profile of `manifest.container.scm' in one image, so nothing is
+# mounted from the host but the state directory and the host needs no Guix.
+# Everything a deployment owns is kept in that directory:
 #
 #   /srv/byggsteg/env.scm        the keys byggsteg signs its sessions with
 #   /srv/byggsteg/byggsteg.db    the runs, the users, the profiles
@@ -15,13 +15,6 @@
 # BYGGSTEG_DB name the first two files in it, and the clone and artifact
 # directories are the defaults under the same mount.  `/app/prv` in the image
 # is a symlink into it, so Artanis' session database lands beside the rest.
-#
-# `/gnu/store` is the profile `maak container-image' resolved (and registered
-# as a garbage collector root): the container reads its programs and Guile
-# modules from there rather than carrying its own copy, which is what makes the
-# image and its builds small.  A machine that has not got that store realises
-# it first with `guix time-machine -C channels.scm -- shell -m
-# manifest.container.scm'.
 #
 # The image is named rather than built here, so a new release is
 # `maak container-image` in its checkout and then `podman compose up -d`,
@@ -41,5 +34,4 @@ services:
       BYGGSTEG_ENV: /etc/byggsteg/env.scm
       BYGGSTEG_DB: /etc/byggsteg/byggsteg.db
     volumes:
-      - /gnu/store:/gnu/store:ro
       - ${BYGGSTEG_STATE:-/srv/byggsteg}:/etc/byggsteg

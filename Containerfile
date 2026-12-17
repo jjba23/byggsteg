@@ -1,28 +1,21 @@
 # byggsteg's own container image.
 
-# The image is the release and nothing else: the checkout at the commit that is
-# checked out, a `/bin` of symlinks into the profile of `manifest.container.scm',
-# `/app/.guix-env` naming that profile's load paths and `/app/serve` starting
-# the server in them.  It is a couple of megabytes, and `maak container-image'
-# builds it in seconds.
+# The image is the release and its environment: the checkout at the commit
+# that is checked out, the closure of `manifest.container.scm` in `/gnu/store`,
+# a `/bin` of symlinks into the profile, `/opt/byggsteg` pointing at it and
+# `/app/serve` starting the server with the profile's load paths set on the
+# image itself.  `maak container-image` builds it and needs no Guix at run time
+# -- the closure is inside the image, so the host keeps nothing for it.
 #
-# The profile is not in the image.  A closure of this project is a gigabyte and
-# a half, the image that carried one took minutes to build and a copy of every
-# store path, and the machine that runs the container is the machine whose Guix
-# store built the profile anyway -- so the store is mounted read-only at
-# `/gnu/store` (`compose.yaml` does it) and the image names the profile through
-# `.guix-env`.  A machine without that store needs the profile realised:
+# What a deployment owns is not in the image: `env.scm`, `byggsteg.db` and the
+# `prv/` directory Artanis keeps its own SQLite file in are mounted at
+# `/etc/byggsteg` (see `compose.yaml`), and the image points the server at
+# them with BYGGSTEG_ENV and BYGGSTEG_DB.  Everything else under
+# `/etc/byggsteg` -- the clones the jobs run in and the artifacts they collect
+# -- is the deployment's too.
 #
-#   guix time-machine -C channels.scm -- shell -m manifest.container.scm
-#
-# What a deployment owns is not in the image either: `env.scm`, `byggsteg.db`
-# and `prv/` are mounted at `/etc/byggsteg`, and the image points the server at
-# the first two with BYGGSTEG_ENV and BYGGSTEG_DB.
-#
-# `guix pack -f docker` cannot pack this manifest (its profile holds two Guile
-# versions, one of them propagated by mutastructura, and it would copy the
-# store either way), which is why the root file system is exported by
-# `maak container-image' and this file only adds it:
+# `maak container-image` exports the root file system as `byggsteg-image.tar`,
+# and this file layers the image's configuration over it:
 #
 #   maak container-image
 FROM scratch
@@ -31,7 +24,15 @@ ENV BYGGSTEG_ENV=/etc/byggsteg/env.scm \
     BYGGSTEG_DB=/etc/byggsteg/byggsteg.db \
     HOME=/tmp \
     LANG=C.UTF-8 \
-    LC_CTYPE=C.UTF-8
+    LC_CTYPE=C.UTF-8 \
+    PATH=/opt/byggsteg/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    GUILE_LOAD_PATH=/opt/byggsteg/share/guile/site/3.0 \
+    GUILE_LOAD_COMPILED_PATH=/opt/byggsteg/lib/guile/3.0/site-ccache:/opt/byggsteg/share/guile/site/3.0 \
+    GUILE_EXTENSIONS_PATH=/opt/byggsteg/lib/guile/3.0/extensions \
+    GUILE_DBD_PATH=/opt/byggsteg/lib \
+    GUIX_LOCPATH=/opt/byggsteg/lib/locale \
+    GIT_EXEC_PATH=/opt/byggsteg/libexec/git-core
 WORKDIR /app
+VOLUME ["/etc/byggsteg"]
 EXPOSE 50002
 ENTRYPOINT ["/app/serve"]
