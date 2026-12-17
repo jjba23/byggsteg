@@ -55,7 +55,19 @@
                (assert-true (not (not (string-match
                                        "version: [0-9]+\\.[0-9]+\\.[0-9]+ \\([0-9a-f]+\\)"
                                        (a-page))))
-                            #:name "and the commit it was built from, bracketed after it"))))
+                            #:name "and the commit it was built from, bracketed after it"))
+         (test "a copy that is not a checkout asks git nothing"
+               ;; The container image carries no .git and no git binary, so
+               ;; asking git there fails on every page and writes a line of
+               ;; noise per request.
+               (let ((dir (mkdtemp "/tmp/byggsteg-no-git-XXXXXX")))
+                 (dynamic-wind
+                   (lambda () dir)
+                   (lambda ()
+                     (assert-equal #:name "no commit is named and no shell is opened"
+                       #:expect ""
+                       #:got (app-commit-sha #:checkout dir)))
+                   (lambda () (rmdir dir)))))))
 
 (define (spec)
   (veritas-run footer-version-suite))

@@ -44,6 +44,7 @@
                           delete-offered-on-page?
                           artifact-downloads
                           text-from-db
+                          app-commit-sha
                           search-form
                           make-job-link
                           make-profile-link
@@ -690,6 +691,17 @@ to its asset host if it has one."
                                                 dark:border-asparagus-900)
                           #:washes '())))
 
+;;; The commit the page names is read from the checkout the server runs from.
+;;; A directory without `.git' is not a checkout -- an unpacked archive, the
+;;; container image -- and asking git there starts a shell that fails and
+;;; writes its error into the log of every page render.  The container carries
+;;; neither `.git' nor git, so the check is what keeps the log quiet there.
+(define* (app-commit-sha #:key (checkout (getcwd)))
+  "Return the short commit of the checkout at CHECKOUT, or an empty string."
+  (if (file-exists? (string-append checkout "/.git"))
+      (get-short-commit-sha)
+      ""))
+
 (define (page-footer G_)
   ;; The footer is hygguile's own component, so the terminal surface is a
   ;; matter of its olive knobs rather than a panel div wrapped around it.
@@ -766,7 +778,7 @@ to its asset host if it has one."
                           ;; that the one place a version is written by hand is
                           ;; also the one place the console reads it (see
                           ;; `maak sync-version').
-                          ,(em (let ((commit (get-short-commit-sha)))
+                          ,(em (let ((commit (app-commit-sha)))
                                  ;; A tree that is not a git checkout -- an
                                  ;; installed copy, an unpacked archive -- has
                                  ;; no commit to name, and a footer that said
