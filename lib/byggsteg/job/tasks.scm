@@ -103,9 +103,10 @@
 ;;; ====== The machine, and anything ======
 ;;;
 ;;; These are not targets: they are done by the worker itself, through
-;;; `sudo herd', `sudo maak deploy' or a container runtime, and a job
-;;; asking for one is not asking for a command to be run in a clone.
-;;; Their readings say so.
+;;; `herd', `maak deploy' or a container runtime, and a job asking for one
+;;; is not asking for a command to be run in a clone.  They run as the
+;;; account byggsteg runs as, and through `sudo' only when the job's own
+;;; `sudo' field asks for it.  Their readings say so.
 
 (define-public machine-task-readings
   '(("deploy" .

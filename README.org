@@ -308,7 +308,7 @@ These are not run in a clone, because what they do is to the machine: they resta
 | ~deploy~                                     | deploy the checkout, with the runner the checkout has     |
 | ~maak-deploy~, ~make-deploy~                 | the same, with the runner named                           |
 | ~restart~, ~pull-and-restart~                | restart the GNU Shepherd service the project runs as      |
-| ~pull-and-deploy~                            | ~sudo make deploy~ -- kept for jobs written before ~deploy~ |
+| ~pull-and-deploy~                            | ~make deploy~ -- kept for jobs written before ~deploy~    |
 | ~byggsteg-version~                           | update byggsteg's own clone and restart its Shepherd daemon |
 | ~container-build~, ~podman-build~, ~docker-build~ | build the clone's image, with the deployment's runtime or the one named |
 | ~container-compose~, ~podman-compose~, ~docker-compose~ | bring the clone's compose stack up          |
@@ -317,6 +317,8 @@ These are not run in a clone, because what they do is to the machine: they resta
 | ~container-pull~, ~podman-pull~, ~docker-pull~ | pull the clone's image back from that registry |
 
 The clone is pulled by the job's own clone step before any task runs, which is why ~restart~ and ~pull-and-restart~ are one command and why ~pull-and-deploy~ does not pull twice.  ~restart~ enables the service before restarting it, so the first job after a daemon is added to a deployment's configuration starts it.  What the container tasks read from the clone, and what deploying a new version of a stack is, is [[*Building and deploying the containers a clone declares][below]].
+
+A machine task runs as the account byggsteg runs as, and asks the machine for root only when the job says so: ~(sudo . #t)~ in the job's own fields prefixes its ~herd~ and deploy commands with ~sudo~.  A job that never asked for it is not handed a command that asks the machine for a password the byggsteg daemon does not have -- see [[*Fields of a job][Fields of a job]].
 
 *** Anything
 
@@ -343,6 +345,8 @@ The clone is pulled by the job's own clone step before any task runs, which is w
 ~artifacts~ is a list of what to keep once the job's commands are over: a path, relative to the job's clone, or a bundle written as ~(name . (path ...))~ that is packed into a tarball of its own and offered under that name. See [[*Artifacts]].
 
 ~image~ is the container image a job's build and test steps run in, for a deployment that has a container runtime. Omit it and the job runs on the machine, which is what every job did before this field existed. See [[*Building in containers]].
+
+~sudo~ is a boolean: when it is true, the machine tasks -- ~deploy~, ~maak-deploy~, ~make-deploy~, ~restart~, ~pull-and-restart~, ~pull-and-deploy~ and ~byggsteg-version~ -- run their ~herd~ and deploy commands through ~sudo~. Omit it and they run as the account byggsteg runs as, which is what an unprivileged deployment wants and what a daemon that is never given a password can do at all.
 
 ~matrix~ is an alist of dimensions and the values each takes. The job runs once per combination, in the order the values are written, and each combination is available to its commands as ~MATRIX_<DIMENSION>~. See [[*Matrices]].
 
@@ -1346,7 +1350,7 @@ A job may name the image its *build* and *test* steps run in. The image is a fie
 The step headers on the job's log page name the image a command ran in, so a
 log of a container build says which image produced it.
 
-What runs in the image are ~maak-test~, ~make-test~, ~maak-build~, ~make-build~ and ~trivial~. The deploy and restart tasks -- ~maak-deploy~, ~pull-and-deploy~, ~pull-and-restart~ and ~byggsteg-version~ -- do not: they act on the machine byggsteg is on, through ~sudo herd~ and ~sudo maak deploy~, so a pipeline can build in a container and deploy on the host in the same run.
+What runs in the image are ~maak-test~, ~make-test~, ~maak-build~, ~make-build~ and ~trivial~. The deploy and restart tasks -- ~maak-deploy~, ~pull-and-deploy~, ~pull-and-restart~ and ~byggsteg-version~ -- do not: they act on the machine byggsteg is on, through ~herd~ and ~maak deploy~, so a pipeline can build in a container and deploy on the host in the same run.
 
 The clone is mounted at the path it already has, so a task's ~cd~ works unchanged, and the container's user is mapped to the account that owns the clone, so the files a build writes belong to that account outside the container too -- which is what lets artifacts be collected afterwards and the next stage read them. This is ~--userns=keep-id~ on Podman, and a named ~--user~ on Docker.
 

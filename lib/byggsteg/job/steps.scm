@@ -49,6 +49,7 @@
                         make-step-result
                         command-environment
                         job-command-environment
+                        sudo-command
                         $
                         display-cmd))
 
@@ -382,6 +383,17 @@ write, or a line it could not parse, leaves the wall time as the only reading."
 ;;; that keeps two of those files says.  The vocabulary itself -- the
 ;;; names and the readings a client is handed -- is `(byggsteg job tasks)'.
 
+(define* (sudo-command command #:key (sudo? #f))
+  "COMMAND as the job asked it run: through `sudo' when the job said so.
+
+A machine task -- a deploy, a restart of a service -- runs as the account
+byggsteg runs as, which on an unprivileged deployment is not root.  A job
+whose task has to act on something only root may touch says so in its own
+`sudo' field, and byggsteg borrows no privilege for a job that did not:
+`sudo' in a job's command is what asks the machine for a password, and a
+daemon that is never going to be given one would only hang on it."
+  (if sudo? (string-append "sudo " command) command))
+
 (define (checkout-runner clone-dir)
   "Return the name of the runner CLONE-DIR's targets are run with.
 
@@ -417,51 +429,63 @@ can run it."
                      #:env env
                      #:image image)))
 
-(define* (deploy-step #:key project branch-name task env)
+(define* (deploy-step #:key project branch-name task env (sudo? #f))
   "Deploy the job's clone, with the runner the checkout has.
 
-The deploy acts on the machine -- it is `sudo', and it restarts what the
-application runs as -- so it is never run inside a build container, and
-a job that names an image for its tests and builds still deploys here."
+The deploy acts on the machine -- it restarts what the application runs
+as -- so it is never run inside a build container, and a job that names an
+image for its tests and builds still deploys here.  It is run as the
+account byggsteg runs as, through `sudo' only when SUDO? says the job
+asked for it."
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name))
          (runner (task-runner clone-dir (or task "deploy"))))
     (do-in-clone-dir clone-dir
-                     (list (string-append "sudo "
-                                          (runner-command-string runner
-                                                                 "deploy")))
+                     (list (sudo-command (runner-command-string runner
+                                                                "deploy")
+                                         #:sudo? sudo?))
                      #:env env)))
 
 (define* (restart-step #:key project branch-name
                        (env #f)
-                       (daemon-name #f))
+                       (daemon-name #f)
+                       (sudo? #f))
   "Restart the GNU Shepherd service the job's project runs as.
 
 The clone is pulled by the job's own clone step, before any task runs,
 so this is the restart half of `pull-and-restart' and the whole of
 `restart'.  A service that is not enabled is enabled first: a deployment
 adds a daemon to config.scm and the first job after that has to enable
-it, or `herd restart' would only ever say that it is not running."
+it, or `herd restart' would only ever say that it is not running.  Both
+halves run through `sudo' only when SUDO? says the job asked for it."
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name))
          (daemon-to-restart (if (not daemon-name) project daemon-name)))
     (do-in-clone-dir clone-dir
-                     (list (format #f
-                            "sudo herd enable ~a || true && sudo herd restart ~a || true"
-                            daemon-to-restart daemon-to-restart))
+                     (list (format #f "~a || true && ~a || true"
+                                   (sudo-command
+                                    (format #f "herd enable ~a"
+                                            daemon-to-restart)
+                                    #:sudo? sudo?)
+                                   (sudo-command
+                                    (format #f "herd restart ~a"
+                                            daemon-to-restart)
+                                    #:sudo? sudo?)))
                      #:env env)))
 
 (define* (pull-and-deploy-step #:key project branch-name
-                               (env #f))
+                               (env #f)
+                               (sudo? #f))
   "Run `make deploy' in the job's clone, which the clone step has pulled.
 
 Kept as its own name and its own command: the task predates the runner
-being read from the checkout, and a project that has both a maak.scm and
-a Makefile asked for Make with it."
+being read from the checkout, and a project that has both a maak.scm and a
+Makefile asked for Make with it.  `sudo' is added only when SUDO? says the
+job asked for it."
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name)))
     (do-in-clone-dir clone-dir
-                     '("sudo make deploy")
+                     (list (sudo-command "make deploy" #:sudo? sudo?))
                      #:env env)))
 
 (define* (container-build-step #:key project branch-name (env #f) (runtime #f))
@@ -741,12 +765,15 @@ the step is where the fact that it exists is still known."
 
 (define* (byggsteg-version-step #:key project branch-name
                                 (daemon-name #f)
-                                (env #f))
+                                (env #f)
+                                (sudo? #f))
   (let* ((clone-dir (string-append (job-clone-location) project "/"
                                    branch-name))
          (daemon-to-restart (if (not daemon-name) project daemon-name))
-         (cmd (format #f "cd ~a && sudo herd restart ~a || true" clone-dir
-                      daemon-to-restart)))
+         (cmd (format #f "cd ~a && ~a || true" clone-dir
+                      (sudo-command (format #f "herd restart ~a"
+                                            daemon-to-restart)
+                                    #:sudo? sudo?))))
     (make-step-result #t "" cmd)))
 
 (define (flatten lst)

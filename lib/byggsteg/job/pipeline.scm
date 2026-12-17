@@ -107,6 +107,7 @@ bare target spellings take the checkout's runner."
                             (env #f)
                             (image #f)
                             (daemon-name #f)
+                            (sudo? #f)
                             (trivial-cmds '()))
   "Run TASK for the job whose project is PROJECT, and answer a step result.
 
@@ -117,21 +118,26 @@ the worker itself rather than by a runner -- `byggsteg-version',
 a command in a clone: they stop and start services, run the commands the
 job wrote, or build and bring up the containers the clone declares.
 Everything else is a target, and the runner is the checkout's choice or
-the task's prefix."
+the task's prefix.
+
+SUDO? is the job's `sudo' field, and reaches the tasks that act on the
+machine: they run as the account byggsteg runs as, and through `sudo' only
+when the job asked for it."
   (cond
     ;; Byggsteg version update: the clone is updated by the clone step,
     ;; and the restart is asked for here so that it happens after the
     ;; job's row is written (see `request-service-restart!').
     ((equal? task "byggsteg-version")
-     (request-service-restart! (format #f
-                                "cd ~a && sudo herd restart ~a || true"
+     (request-service-restart! (format #f "cd ~a && ~a || true"
                                 (string-append (job-clone-location) project
                                                "/" branch-name)
-                                "byggsteg-daemon"))
+                                (sudo-command "herd restart byggsteg-daemon"
+                                              #:sudo? sudo?)))
      (byggsteg-version-step #:project project
                             #:branch-name branch-name
                             #:daemon-name daemon-name
-                            #:env env))
+                            #:env env
+                            #:sudo? sudo?))
 
     ;; The clone has already been pulled by the job's clone step, so
     ;; these two are the restart half of their names.
@@ -139,14 +145,16 @@ the task's prefix."
      (restart-step #:project project
                    #:branch-name branch-name
                    #:daemon-name daemon-name
-                   #:env env))
+                   #:env env
+                   #:sudo? sudo?))
 
     ;; Kept as its own task and its own command: it predates the runner
     ;; being read from the checkout, and runs `make deploy'.
     ((equal? task "pull-and-deploy")
      (pull-and-deploy-step #:project project
                            #:branch-name branch-name
-                           #:env env))
+                           #:env env
+                           #:sudo? sudo?))
 
     ;; The deploy family: `deploy' asks the checkout which runner to use,
     ;; and the two prefixed spellings answer for it.
@@ -154,7 +162,8 @@ the task's prefix."
      (deploy-step #:project project
                   #:branch-name branch-name
                   #:task task
-                  #:env env))
+                  #:env env
+                  #:sudo? sudo?))
 
     ;; Anything a job writes, as it is.
     ((equal? task "trivial")
@@ -397,11 +406,16 @@ was started in."
                                   'task))
          (env (assq-ref spec
                         'env))
+         ;; The job's own answer to whether the tasks that act on this
+         ;; machine ask it for root: they run as the account byggsteg runs
+         ;; as unless the job says `sudo'.
+         (sudo? (assq-ref spec
+                          'sudo))
          ;; A job may name the image its build and test steps run in.
          ;; The deploy and restart tasks are not run there -- they act on
-         ;; this machine, through `sudo herd' and `sudo maak deploy' --
-         ;; so a pipeline can build in a container and deploy on the
-         ;; host in the same run.
+         ;; this machine, through `herd' and `maak deploy' -- so a
+         ;; pipeline can build in a container and deploy on the host in
+         ;; the same run.
          (image (assq-ref spec
                           'image))
          (tasks (cond
@@ -453,6 +467,7 @@ was started in."
                                                  #:daemon-name daemon-name
                                                  #:env env
                                                  #:image image
+                                                 #:sudo? sudo?
                                                  #:trivial-cmds
                                                  trivial-cmds)))
                           tasks)))

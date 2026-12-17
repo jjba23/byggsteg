@@ -286,6 +286,34 @@
                       (cons 'trivial-cmds (list matrix-command))))
           #:created-at "2026-01-01 00:00:09")
 
+;; A job that asks for a machine task, and says whether that task runs as root.
+;; A deploy acts on the machine, and the job's own `sudo' field is its answer to
+;; whether byggsteg should ask the machine for root on its behalf: byggsteg
+;; borrows no privilege a job did not ask for.  What is read is the command the
+;; job's log announces -- the job has no clone, so the step's own `cd' fails
+;; before anything is run, and the announced command is the whole of what the
+;; field decides.
+(define sudo-deploy-job
+  "spec-sudo-deploy")
+
+(enqueue! sudo-deploy-job
+          (list (list (cons 'project "spec")
+                      (cons 'branch-name "trunk")
+                      (cons 'task "maak-deploy")
+                      (cons 'sudo #t)
+                      (cons 'trivial-cmds (list "true"))))
+          #:created-at "2026-01-01 00:00:10")
+
+(define bare-deploy-job
+  "spec-bare-deploy")
+
+(enqueue! bare-deploy-job
+          (list (list (cons 'project "spec")
+                      (cons 'branch-name "trunk")
+                      (cons 'task "maak-deploy")
+                      (cons 'trivial-cmds (list "true"))))
+          #:created-at "2026-01-01 00:00:11")
+
 ;; One job, sent the way a request that asks for a single job sends it.
 (define one-stage-job
   "spec-one-stage")
@@ -553,6 +581,20 @@ them; that the numbering is the one the field asked for is what the names say."
                 (holds? text "matrix lang=guile"))
           (list 'outcome (outcome-flags matrix-job)))))
 
+(define (sudo-field-readings)
+  "The command a deploy is announced with, in a job that asked for root and one
+that did not."
+  (run! sudo-deploy-job)
+  (run! bare-deploy-job)
+  (let ((root-text (log-text sudo-deploy-job))
+        (bare-text (log-text bare-deploy-job)))
+    (list (list 'a-job-that-asked-for-root
+                (holds? root-text "&& sudo maak deploy"))
+          (list 'a-job-that-asked-for-none
+                (holds? bare-text "&& maak deploy"))
+          (list 'no-root-in-it
+                (not (holds? bare-text "sudo"))))))
+
 (define (spec-readings)
   "How a job's data is read into the jobs it asks for."
   (list (list 'a-list-of-two
@@ -640,6 +682,14 @@ this file's own bindings need not be in scope."
                            (the-task-behind-it-ran #f)
                            (outcome ("0" "0" "1")))
                 #:got (deferred 'broken-tasks-readings)))
+         (test "a job's `sudo' field is what puts root in a machine task"
+               #:shuffle? #f
+               (assert-equal #:name
+                "the deploy is bare unless the job asked for root"
+                #:expect '((a-job-that-asked-for-root #t)
+                           (a-job-that-asked-for-none #t)
+                           (no-root-in-it #t))
+                #:got (deferred 'sudo-field-readings)))
          (test "a command's output outside ASCII reaches the log it wrote"
                #:shuffle? #f
                (assert-equal #:name

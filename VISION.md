@@ -18,7 +18,7 @@ The load-bearing decisions, and what each one costs later:
 
 - **A pipeline is a list of Lisp.** A job is a thunk whose value is an alist —
   `project`, `branch-name`, `clone-url`, `task`, `daemon-name`, `env`,
-  `trivial-cmds`, `artifacts`, `image`, `matrix` — or a list of those alists, which
+  `trivial-cmds`, `artifacts`, `image`, `matrix`, `sudo` — or a list of those alists, which
   is a pipeline whose stages run in order and stop at the first failure. Nothing is
   hidden in a configuration dialect and nothing needs a plugin, which is also why
   there is no schema for the alist beyond the page that documents it.

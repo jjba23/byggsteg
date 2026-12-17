@@ -23,6 +23,11 @@
 ;; The last one is read by running the target for real, in a throwaway
 ;; clone with a Makefile and a fake `maak' on PATH, so what is read is the
 ;; command the worker would run rather than the command a table says.
+;;
+;; The machine tasks -- the deploy, the restart -- are read the same way,
+;; for the privilege they run with: they run as the account byggsteg runs
+;; as, and ask the machine for root only when the job's `sudo' field says
+;; so.  A fake `sudo' on the same PATH says what it was handed.
 
 ;;; Code:
 
@@ -97,7 +102,14 @@
     (make-executable (format #f "~a/maak" bin)
                      "#!/bin/sh\necho maak-ran \"$@\"\n")
     (make-executable (format #f "~a/just" bin)
-                     "#!/bin/sh\necho just-ran \"$@\"\n")))
+                     "#!/bin/sh\necho just-ran \"$@\"\n")
+    ;; A `sudo' and a `herd' of the same kind: a machine task is read by the
+    ;; words it is made of, and a reading that reached the real `sudo' would
+    ;; ask the account running the suite for a password.
+    (make-executable (format #f "~a/sudo" bin)
+                     "#!/bin/sh\necho sudo-ran \"$@\"\n")
+    (make-executable (format #f "~a/herd" bin)
+                     "#!/bin/sh\necho herd-ran \"$@\"\n")))
 
 (prepare-checkout!)
 
@@ -137,6 +149,84 @@
 (define priority-test (run-target #:project "priority-project" #:task "test"))
 (define both-maak (run-target #:project "both-project" #:task "maak-test"))
 (define both-make (run-target #:project "both-project" #:task "make-test"))
+
+;;; ====== The machine tasks, and the privilege they run with ======
+;;;
+;;; A task that acts on the machine -- a deploy, a service restart -- is run as
+;;; the account byggsteg runs as.  A deployment whose jobs need root says so in
+;;; the job's own `sudo' field, which is a boolean key argument to the step, and
+;;; `sudo' is added to the command there rather than being assumed here: a job
+;;; that never asked for it must not be handed a command that asks the machine
+;;; for a password it does not have.
+;;;
+;;; The words are read off the step's own command and off what the command
+;;; printed -- the `sudo' in the throwaway bin says what it was handed -- so the
+;;; reading is of a command that ran, not of a table.
+
+(define (machine-environment)
+  "The environment a machine task is run in: the throwaway PATH."
+  (list (cons "PATH" spec-path)))
+
+(define* (deploy-step-here #:key (sudo? #f))
+  (parameterize ((job-clone-location (string-append spec-root "/")))
+    (deploy-step #:project "maak-project"
+                 #:branch-name "trunk"
+                 #:task "maak-deploy"
+                 #:env (machine-environment)
+                 #:sudo? sudo?)))
+
+(define* (restart-step-here #:key (sudo? #f))
+  (parameterize ((job-clone-location (string-append spec-root "/")))
+    (restart-step #:project "maak-project"
+                  #:branch-name "trunk"
+                  #:env (machine-environment)
+                  #:sudo? sudo?)))
+
+(define* (pull-and-deploy-step-here #:key (sudo? #f))
+  (parameterize ((job-clone-location (string-append spec-root "/")))
+    (pull-and-deploy-step #:project "maak-project"
+                          #:branch-name "trunk"
+                          #:env (machine-environment)
+                          #:sudo? sudo?)))
+
+(define (sudo-readings)
+  "The commands a machine task runs, as the job's `sudo' field asks."
+  (let ((deploy (deploy-step-here))
+        (root-deploy (deploy-step-here #:sudo? #t))
+        (restart (restart-step-here))
+        (root-restart (restart-step-here #:sudo? #t))
+        (pull (pull-and-deploy-step-here))
+        (root-pull (pull-and-deploy-step-here #:sudo? #t)))
+    (list (list 'a-deploy-asked-for-no-root
+                (string-suffix? "&& maak deploy" (step-result-cmd deploy)))
+          (list 'the-deploy-command-is-not-sudo
+                (and (not (string-contains (step-result-cmd deploy) "sudo")) #t))
+          (list 'the-deploy-ran
+                (and (string-contains (step-result-stdout deploy)
+                                      "maak-ran deploy")
+                     #t))
+          (list 'a-deploy-that-asked-for-root
+                (string-suffix? "&& sudo maak deploy"
+                                (step-result-cmd root-deploy)))
+          (list 'the-deploy-through-sudo
+                (and (string-contains (step-result-stdout root-deploy)
+                                      "sudo-ran maak deploy")
+                     #t))
+          (list 'a-restart-asked-for-no-root
+                (string-suffix? "&& herd enable maak-project || true && herd restart maak-project || true"
+                                (step-result-cmd restart)))
+          (list 'the-restart-command-is-not-sudo
+                (and (not (string-contains (step-result-cmd restart) "sudo")) #t))
+          (list 'a-restart-that-asked-for-root
+                (string-suffix? "&& sudo herd enable maak-project || true && sudo herd restart maak-project || true"
+                                (step-result-cmd root-restart)))
+          (list 'a-pull-and-deploy-asked-for-no-root
+                (string-suffix? "&& make deploy" (step-result-cmd pull)))
+          (list 'the-pull-and-deploy-command-is-not-sudo
+                (and (not (string-contains (step-result-cmd pull) "sudo")) #t))
+          (list 'a-pull-and-deploy-that-asked-for-root
+                (string-suffix? "&& sudo make deploy"
+                                (step-result-cmd root-pull))))))
 
 ;;; ====== The readings ======
 
@@ -313,5 +403,26 @@
                              #:got (command-output make-publish)
                              #:name "and the project's own target did the work"))))
 
+(define sudo-suite
+  (suite "Machine tasks and sudo"
+
+         (test "A machine task runs as the account byggsteg runs as"
+               #:shuffle? #f
+               (assert-equal #:name
+                "no command asks for root until the job says so"
+                #:expect '((a-deploy-asked-for-no-root #t)
+                           (the-deploy-command-is-not-sudo #t)
+                           (the-deploy-ran #t)
+                           (a-deploy-that-asked-for-root #t)
+                           (the-deploy-through-sudo #t)
+                           (a-restart-asked-for-no-root #t)
+                           (the-restart-command-is-not-sudo #t)
+                           (a-restart-that-asked-for-root #t)
+                           (a-pull-and-deploy-asked-for-no-root #t)
+                           (the-pull-and-deploy-command-is-not-sudo #t)
+                           (a-pull-and-deploy-that-asked-for-root #t))
+                #:got (sudo-readings)))))
+
 (define (spec)
-  (veritas-run tasks-suite))
+  (veritas-run tasks-suite)
+  (veritas-run sudo-suite))
