@@ -615,7 +615,11 @@ is no longer a checkout, a checkout with no origin (the clones page repoints
 one, and a deployment may have removed it), a branch that was deleted or
 renamed, a remote that is briefly unreachable -- tried three times, waiting
 longer between each -- and a fetch that worked while the checkout of it did
-not.  Nothing is written until the fetch has succeeded, so a job that cannot
+not.  A git command that failed on a lock is tried again a couple of times,
+waiting longer between each: the clone is one directory a branch's jobs share,
+so another job or an operator's git can hold `index.lock' or a ref lock for as
+long as it runs, and the lock is gone once that process is done.  Nothing is
+written until the fetch has succeeded, so a job that cannot
 reach its remote fails on the checkout it already had rather than on a tree
 half-way between two commits."
   (format #f "\
@@ -639,9 +643,34 @@ if ! origin=$(git remote get-url origin 2>/dev/null); then
   exit 1
 fi
 before=$(git rev-parse --short HEAD 2>/dev/null) || before=none
+run_git() {
+  locked=1
+  while :; do
+    out=$(GIT_TERMINAL_PROMPT=0 \"$@\" 2>&1)
+    status=$?
+    if [ \"$status\" -eq 0 ]; then
+      [ -z \"$out\" ] || printf '%s\\n' \"$out\" >&2
+      return 0
+    fi
+    case \"$out\" in
+      *lock*) ;;
+      *)
+        printf '%s\\n' \"$out\" >&2
+        return \"$status\"
+        ;;
+    esac
+    if [ \"$locked\" -ge 3 ]; then
+      printf '%s\\n' \"$out\" >&2
+      return \"$status\"
+    fi
+    echo \"byggsteg: another git process holds a lock on this clone; retrying in $((locked * 2))s\" >&2
+    sleep $((locked * 2))
+    locked=$((locked + 1))
+  done
+}
 attempt=1
 while :; do
-  if GIT_TERMINAL_PROMPT=0 git fetch --quiet origin \"+refs/heads/$branch:refs/remotes/origin/$branch\"; then
+  if run_git git fetch --quiet origin \"+refs/heads/$branch:refs/remotes/origin/$branch\"; then
     break
   fi
   if [ \"$attempt\" -ge 3 ]; then
@@ -652,7 +681,7 @@ while :; do
   sleep $((attempt * 2))
   attempt=$((attempt + 1))
 done
-if ! git checkout --quiet --force -B \"$branch\" FETCH_HEAD; then
+if ! run_git git checkout --quiet --force -B \"$branch\" FETCH_HEAD; then
   echo \"byggsteg: fetched $branch from $origin but could not check it out\" >&2
   exit 1
 fi
