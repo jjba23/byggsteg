@@ -33,7 +33,7 @@
                             byggsteg-version-string print-version))
 
 (define byggsteg-version
-  "1.46.3")
+  "1.46.4")
 
 (define byggsteg-homepage
   "https://codeberg.org/jjba23/byggsteg")
